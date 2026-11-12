@@ -3,24 +3,34 @@ import Foundation
 struct CodexDiagnosticBuffer {
     private let capacity: Int
     private var data = Data()
+    private var offset = 0
 
     init(capacity: Int) {
         self.capacity = max(0, capacity)
     }
 
-    var byteCount: Int { data.count }
-    var text: String { String(decoding: data, as: UTF8.self) }
+    var byteCount: Int { data.count - offset }
+    // `offset` is relative to `data.startIndex`, which moves forward whenever
+    // a prefix is removed from the buffer.
+    var text: String { String(decoding: data[(data.startIndex + offset)...], as: UTF8.self) }
 
     mutating func append(_ newData: Data) {
         guard capacity > 0, !newData.isEmpty else { return }
+        compactIfNeeded(for: newData.count)
         data.append(newData)
-        if data.count > capacity {
-            data.removeFirst(data.count - capacity)
-        }
+        let overflow = byteCount - capacity
+        if overflow > 0 { offset += overflow }
     }
 
     mutating func removeAll() {
         data.removeAll(keepingCapacity: true)
+        offset = 0
+    }
+
+    private mutating func compactIfNeeded(for incomingCount: Int) {
+        guard offset > 0, data.count + incomingCount > capacity else { return }
+        data.removeFirst(offset)
+        offset = 0
     }
 }
 

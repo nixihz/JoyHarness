@@ -140,6 +140,23 @@ struct RemoteMicrophoneOutputTests {
         #expect(output.deliveredSamples == speech.count)
     }
 
+    @Test func unrecoverableInterruptionStopsTheStreamAndReportsFailure() async {
+        let playback = FakeMicrophonePlayback()
+        playback.interruptBeforeNextSchedule()
+        playback.recoverySucceeds = false
+        let output = RemoteMicrophoneOutput(makePlayback: { playback })
+        defer { output.stop() }
+        output.prepareForPress()
+        output.handle(.started)
+
+        output.append([1, 2, 3])
+
+        // A player that cannot be revived must stop the stream instead of
+        // leaving the caller waiting for audio that never arrives.
+        #expect(output.failure != nil)
+        #expect(playback.stopped)
+    }
+
     @Test func consecutiveSessionsReuseThePreparedPlaybackEngine() async {
         let playback = FakeMicrophonePlayback()
         var playbackCreations = 0
@@ -364,6 +381,7 @@ private final class FakeMicrophonePlayback: RemoteMicrophonePlayback {
     private(set) var stopped = false
     private var completions: [() -> Void] = []
     private var interrupted = false
+    var recoverySucceeds = true
     var pendingBufferCount: Int { completions.count }
 
     func schedule(_ pcm: [Int16], completion: @escaping () -> Void) -> Bool {
@@ -375,7 +393,7 @@ private final class FakeMicrophonePlayback: RemoteMicrophonePlayback {
 
     func interruptBeforeNextSchedule() { interrupted = true }
     func recoverFromInterruption() -> Bool {
-        guard !stopped else { return false }
+        guard !stopped, recoverySucceeds else { return false }
         interrupted = false
         return true
     }

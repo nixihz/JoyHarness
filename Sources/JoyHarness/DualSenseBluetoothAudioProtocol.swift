@@ -31,9 +31,10 @@ struct DualSenseBluetoothControlFrame: Equatable, Sendable {
     let microphoneMuted: Bool
 
     var isNeutral: Bool {
-        [leftStickX, leftStickY, rightStickX, rightStickY].allSatisfy { (112...144).contains($0) }
-            && leftTrigger <= 8 && rightTrigger <= 8
-            && buttons0 == 0x08 && buttons1 == 0 && buttons2 & 0x07 == 0
+        (112...144).contains(leftStickX) && (112...144).contains(leftStickY) &&
+            (112...144).contains(rightStickX) && (112...144).contains(rightStickY) &&
+            leftTrigger <= 8 && rightTrigger <= 8 &&
+            buttons0 == 0x08 && buttons1 == 0 && buttons2 & 0x07 == 0
     }
 }
 

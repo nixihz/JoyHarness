@@ -65,6 +65,20 @@ struct RemoteVoiceTests {
         #expect(samples == Array(repeating: Int16(1000), count: 240))
     }
 
+    @Test func keepsDecodingAfterThePendingBufferIsCompacted() {
+        var stream = RemoteVoiceStream()
+        stream.start(session: 3)
+        let frame = Data(repeating: 0x77, count: 120)
+        var decoded = 0
+        // More than 4 KiB of pending audio forces the stream to drop the
+        // consumed prefix; decoding must continue on the compacted buffer.
+        for _ in 0..<40 {
+            decoded += stream.append(frame, frameBytes: 120).count
+        }
+        #expect(decoded == 40 * 240)
+        #expect(stream.sampleCount == 40 * 240)
+    }
+
     @Test func enhancerRaisesQuietSpeechWithoutClipping() {
         var enhancer = RemoteVoiceEnhancer()
         let input = Array(repeating: Int16(1_000), count: 16_000)

@@ -17,9 +17,10 @@ enum RemoteVolumeSuppression {
         0x28, 0xF1, 0x65, 0x4A, // confirm, back, menu, home
         0x80, 0x81, 0x3E, 0x35, // volume +/-, voice, custom
     ].map { 0x700000000 | $0 }
+    private static let sourceSet = Set(sources)
 
     static func suppress(_ original: [RemoteKeyMapping]) -> [RemoteKeyMapping] {
-        original.filter { !sources.contains($0.source) }
+        original.filter { !sourceSet.contains($0.source) }
             + sources.map { RemoteKeyMapping(source: $0, destination: 0) }
     }
 
@@ -29,8 +30,9 @@ enum RemoteVolumeSuppression {
         let owned = sources.filter { source in
             current.filter { $0.source == source } == [.init(source: source, destination: 0)]
         }
-        return current.filter { !owned.contains($0.source) }
-            + original.filter { owned.contains($0.source) }
+        let ownedSet = Set(owned)
+        return current.filter { !ownedSet.contains($0.source) }
+            + original.filter { ownedSet.contains($0.source) }
     }
 }
 

@@ -34,14 +34,26 @@ struct JoyHarnessApp: App {
 
     var body: some Scene {
         WindowGroup(MainWindow.title, id: MainWindow.id) {
-            DashboardView(
-                store: appDelegate.runtime.dashboard,
-                mappingStore: appDelegate.runtime.mappings,
-                harnessProviderSettings: appDelegate.runtime.harnessProviderSettings
+            MainWindowView(
+                dashboard: appDelegate.runtime.dashboard,
+                mappings: appDelegate.runtime.mappings,
+                harnessProviderSettings: appDelegate.runtime.harnessProviderSettings,
+                appearanceSettings: appearanceSettings,
+                languageSettings: languageSettings,
+                settingsCoordinator: settingsCoordinator,
+                launchAtLogin: launchAtLogin,
+                updater: appDelegate.updater,
+                scrollDirectionSettings: appDelegate.runtime.scrollDirectionSettings,
+                pointerSensitivitySettings: appDelegate.runtime.pointerSensitivitySettings,
+                motionJump: appDelegate.runtime.motionJump,
+                nativeModeSettings: appDelegate.runtime.nativeGamepadAppSettings,
+                slotShortcutSettings: appDelegate.runtime.slotShortcutSettings,
+                edgeLightSettings: appDelegate.runtime.edgeLightSettings,
+                aiVoiceSettings: appDelegate.runtime.aiVoiceSettings,
+                aiVoiceSession: appDelegate.runtime.aiVoice,
+                dualSenseMicrophone: appDelegate.runtime.dualSenseMicrophone,
+                aiVoiceInputIssue: { appDelegate.runtime.aiVoiceInputIssue }
             )
-                .environmentObject(languageSettings)
-                .environmentObject(settingsCoordinator)
-                .environment(\.locale, languageSettings.locale)
                 .mainWindowChrome()
                 .exposeOpenMainWindow { [runtime = appDelegate.runtime] openMainWindow in
                     runtime.mainWindowOpener = openMainWindow
@@ -53,7 +65,12 @@ struct JoyHarnessApp: App {
         .defaultSize(width: DashboardStyle.windowWidth, height: DashboardStyle.windowHeight)
         .windowResizability(.contentSize)
         .commands {
-            CommandGroup(replacing: .appSettings) {}
+            CommandGroup(replacing: .appSettings) {
+                Button(L10n.text("设置…", "Settings…")) {
+                    settingsCoordinator.presentSettings()
+                }
+                .keyboardShortcut(",", modifiers: .command)
+            }
 
             if appDelegate.updater.isAvailable {
                 CommandGroup(after: .appInfo) {
@@ -69,29 +86,6 @@ struct JoyHarnessApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
-        }
-
-        Settings {
-            AppSettingsView(
-                mappingStore: appDelegate.runtime.mappings,
-                appearanceSettings: appearanceSettings,
-                languageSettings: languageSettings,
-                launchAtLogin: launchAtLogin,
-                updater: appDelegate.updater,
-                scrollDirectionSettings: appDelegate.runtime.scrollDirectionSettings,
-                pointerSensitivitySettings: appDelegate.runtime.pointerSensitivitySettings,
-                motionJump: appDelegate.runtime.motionJump,
-                nativeModeSettings: appDelegate.runtime.nativeGamepadAppSettings,
-                harnessProviderSettings: appDelegate.runtime.harnessProviderSettings,
-                settingsCoordinator: settingsCoordinator,
-                slotShortcutSettings: appDelegate.runtime.slotShortcutSettings,
-                edgeLightSettings: appDelegate.runtime.edgeLightSettings,
-                aiVoiceSettings: appDelegate.runtime.aiVoiceSettings,
-                aiVoiceSession: appDelegate.runtime.aiVoice,
-                aiVoiceInputIssue: { appDelegate.runtime.aiVoiceInputIssue },
-                dualSenseMicrophone: appDelegate.runtime.dualSenseMicrophone
-            )
-            .environment(\.locale, languageSettings.locale)
         }
     }
 }
@@ -1082,10 +1076,13 @@ final class JoyHarnessRuntime {
     private func writeStatus(_ state: PadState, note: String?) {
         let selectedSlot = buttons.selectedSlot
         let audio = ControllerAudioSupport.snapshot(for: controllerFamily)
+        let unifiedMicrophoneAvailable = UnifiedMicrophoneAggregate.installed
         let remoteMicrophoneAvailable = controllerFamily == .xiaomiRemote && xiaomiVoice.isReady && RemoteMicrophoneOutput.installed
-        let voiceInput = remoteMicrophoneAvailable
-            ? ControllerVoiceInput(name: RemoteMicrophoneOutput.deviceName, isDefault: RemoteMicrophoneOutput.selected, transport: "BLE")
-            : audio.controllerInput
+        let voiceInput = unifiedMicrophoneAvailable
+            ? ControllerVoiceInput(name: UnifiedMicrophoneAggregate.deviceName, isDefault: UnifiedMicrophoneAggregate.isDefaultInput, transport: "Aggregate")
+            : remoteMicrophoneAvailable
+                ? ControllerVoiceInput(name: RemoteMicrophoneOutput.deviceName, isDefault: RemoteMicrophoneOutput.selected, transport: "BLE")
+                : audio.controllerInput
         let remoteVoiceStatus: String
         if !xiaomiVoice.isReady {
             remoteVoiceStatus = xiaomiVoice.status
@@ -1206,16 +1203,27 @@ final class JoyHarnessRuntime {
                 payload["joycon_right_imu"] = motionPayload(right)
             }
         }
-        guard let data = try? JSONSerialization.data(
-            withJSONObject: payload,
-            options: [.prettyPrinted, .sortedKeys]
-        ) else { return }
+        let data: Data
+        do {
+            data = try JSONSerialization.data(
+                withJSONObject: payload,
+                options: [.prettyPrinted, .sortedKeys]
+            )
+        } catch {
+            fputs("[agent-deck] unable to encode status: \(error.localizedDescription)\n", Foundation.stderr)
+            return
+        }
 
-        try? FileManager.default.createDirectory(
-            atPath: "\(home)/.agent-deck",
-            withIntermediateDirectories: true
-        )
-        try? data.write(to: statusURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(
+                atPath: "\(home)/.agent-deck",
+                withIntermediateDirectories: true
+            )
+            try data.write(to: statusURL, options: .atomic)
+        } catch {
+            fputs("[agent-deck] unable to persist status: \(error.localizedDescription)\n", Foundation.stderr)
+            return
+        }
         dashboard.reload()
     }
 

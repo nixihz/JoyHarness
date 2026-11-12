@@ -114,6 +114,57 @@ struct DualSenseExternalAudioTests {
         #expect(keys == [1, 0])
     }
 
+    @Test func delayedControlDeliveryKeepsActiveVoiceButCannotStartStaleChord() {
+        var router = DualSenseExternalControlRouter()
+        let bridge = ButtonBridge(controllerFamily: .dualSense)
+        defer { bridge.stop() }
+        var bridgeNow = 1.0
+        bridge.homeButtonClock = { bridgeNow }
+        var began = 0, cancelled = 0, released: [TimeInterval] = []
+        bridge.aiVoiceEnabled = true
+        bridge.onAIVoiceBegin = { began += 1 }
+        bridge.onAIVoiceCancel = { cancelled += 1 }
+        bridge.onAIVoiceRelease = { released.append($0) }
+
+        func feed(_ packet: [UInt8], timestamp: Double, now: Double) {
+            bridgeNow = now
+            for effect in router.receive(packet, timestamp: timestamp, now: now) {
+                switch effect {
+                case .ps(let sample): bridge.handleExternalAudioPSInput(sample)
+                case .interrupted: bridge.interruptDualSensePSInput(allowLegacyFallback: false)
+                case .optionsTap, .cancelTap: break
+                }
+            }
+        }
+
+        feed(neutral, timestamp: 1.0, now: 1.0)
+        feed(chord, timestamp: 1.02, now: 1.02)
+        #expect(began == 1)
+        // The main queue received this valid control frame 300 ms late. It
+        // continues the active recording but cannot start a new stale chord.
+        feed(held, timestamp: 1.35, now: 1.65)
+        #expect(cancelled == 0 && released.isEmpty)
+        feed(neutral, timestamp: 1.36, now: 1.66)
+        #expect(cancelled == 0 && released == [1.36])
+
+        var freshRouter = DualSenseExternalControlRouter()
+        var freshBridgeBegan = 0
+        let freshBridge = ButtonBridge(controllerFamily: .dualSense)
+        defer { freshBridge.stop() }
+        freshBridge.aiVoiceEnabled = true
+        freshBridge.onAIVoiceBegin = { freshBridgeBegan += 1 }
+        var freshNow = 2.0
+        freshBridge.homeButtonClock = { freshNow }
+        for effect in freshRouter.receive(neutral, timestamp: 2.0, now: 2.0) {
+            if case .ps(let sample) = effect { freshBridge.handleExternalAudioPSInput(sample) }
+        }
+        freshNow = 2.32
+        for effect in freshRouter.receive(chord, timestamp: 2.02, now: 2.32) {
+            if case .ps(let sample) = effect { freshBridge.handleExternalAudioPSInput(sample) }
+        }
+        #expect(freshBridgeBegan == 0)
+    }
+
     @Test func staleCorruptAudioAndReconnectHeldKeysCannotStartVoice() {
         var router = DualSenseExternalControlRouter()
         #expect(router.receive(options, timestamp: 1, now: 1).isEmpty)

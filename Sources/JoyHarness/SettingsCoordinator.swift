@@ -49,8 +49,18 @@ final class SettingsCoordinator: ObservableObject {
     }
 
     @Published var selectedTab: Tab = .general
+    @Published var isSettingsPresented = false
 
     func select(_ tab: Tab) {
         selectedTab = tab
+    }
+
+    func presentSettings(_ tab: Tab = .general) {
+        selectedTab = tab
+        isSettingsPresented = true
+    }
+
+    func dismissSettings() {
+        isSettingsPresented = false
     }
 }

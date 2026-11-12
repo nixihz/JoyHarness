@@ -41,20 +41,22 @@ struct RemoteADPCMDecoder {
         var pcm: [Int16] = []
         pcm.reserveCapacity(bytes.count * 2)
         for byte in bytes {
-            for shift in [4, 0] {
-                let code = Int(byte >> shift) & 15
-                let step = Self.steps[index]
-                var delta = step / 8
-                for bit in 0..<3 where code & (1 << bit) != 0 {
-                    delta += step >> (2 - bit)
-                }
-                sample = min(32767, max(-32768, sample + (code & 8 == 0 ? delta : -delta)))
-                let magnitude = code & 7
-                index = min(88, max(0, index + (magnitude < 4 ? -1 : (magnitude - 3) * 2)))
-                pcm.append(Int16(sample))
-            }
+            pcm.append(decodeNibble(Int(byte >> 4) & 15))
+            pcm.append(decodeNibble(Int(byte) & 15))
         }
         return pcm
+    }
+
+    private mutating func decodeNibble(_ code: Int) -> Int16 {
+        let step = Self.steps[index]
+        var delta = step / 8
+        for bit in 0..<3 where code & (1 << bit) != 0 {
+            delta += step >> (2 - bit)
+        }
+        sample = min(32767, max(-32768, sample + (code & 8 == 0 ? delta : -delta)))
+        let magnitude = code & 7
+        index = min(88, max(0, index + (magnitude < 4 ? -1 : (magnitude - 3) * 2)))
+        return Int16(sample)
     }
 }
 
@@ -104,31 +106,39 @@ struct RemoteVoiceEnhancer {
         var output: [Float] = []
         output.reserveCapacity(samples.count)
         for sample in samples {
-            let input = Float(sample) / 32_768
-            let filtered = highPassCoefficient * (previousFilterOutput + input - previousInput)
-            previousInput = input
-            previousFilterOutput = filtered
-
-            // A causal approximation of the three-point moving average used
-            // for this codec: enough to hide ADPCM grit without blurring
-            // speech transients or introducing a packet-sized delay.
-            let smoothed = 0.75 * filtered + 0.25 * previousSmoothedOutput
-            previousSmoothedOutput = smoothed
-
-            let magnitude = abs(smoothed)
-            let coefficient = magnitude > envelope ? attackCoefficient : releaseCoefficient
-            envelope = coefficient * envelope + (1 - coefficient) * magnitude
-            let normalizedEnvelope = min(1, envelope / gateThreshold)
-            let gateGain = gateFloor + (1 - gateFloor) * normalizedEnvelope * normalizedEnvelope
-            output.append(softLimit(smoothed * gateGain * inputGain))
+            output.append(processSample(Float(sample) / 32_768))
         }
         return output
     }
 
     mutating func processInt16(_ samples: [Int16]) -> [Int16] {
-        process(samples).map { value in
-            Int16((max(-1, min(1, value)) * 32_767).rounded())
+        guard !samples.isEmpty else { return [] }
+        var output: [Int16] = []
+        output.reserveCapacity(samples.count)
+        for sample in samples {
+            let value = max(-1, min(1, processSample(Float(sample) / 32_768)))
+            output.append(Int16((value * 32_767).rounded()))
         }
+        return output
+    }
+
+    private mutating func processSample(_ input: Float) -> Float {
+        let filtered = highPassCoefficient * (previousFilterOutput + input - previousInput)
+        previousInput = input
+        previousFilterOutput = filtered
+
+        // A causal approximation of the three-point moving average used
+        // for this codec: enough to hide ADPCM grit without blurring
+        // speech transients or introducing a packet-sized delay.
+        let smoothed = 0.75 * filtered + 0.25 * previousSmoothedOutput
+        previousSmoothedOutput = smoothed
+
+        let magnitude = abs(smoothed)
+        let coefficient = magnitude > envelope ? attackCoefficient : releaseCoefficient
+        envelope = coefficient * envelope + (1 - coefficient) * magnitude
+        let normalizedEnvelope = min(1, envelope / gateThreshold)
+        let gateGain = gateFloor + (1 - gateFloor) * normalizedEnvelope * normalizedEnvelope
+        return softLimit(smoothed * gateGain * inputGain)
     }
 
     private func softLimit(_ sample: Float) -> Float {
@@ -142,6 +152,7 @@ struct RemoteVoiceEnhancer {
 struct RemoteVoiceStream {
     private var decoder = RemoteADPCMDecoder()
     private var pending = Data()
+    private var pendingOffset = 0
     private(set) var session: UInt8?
     private(set) var sampleCount = 0
     private(set) var peak: Int = 0
@@ -153,25 +164,45 @@ struct RemoteVoiceStream {
 
     mutating func synchronize(sample: Int16, index: Int) {
         pending.removeAll()
+        pendingOffset = 0
         decoder.reset(sample: sample, index: index)
     }
 
     mutating func append(_ data: Data, frameBytes: Int) -> [Int16] {
         guard session != nil, frameBytes > 0 else { return [] }
         pending.append(data)
+        // `pending` is a Data value whose startIndex is not guaranteed to be
+        // zero: removing a prefix moves it forward. Keep `pendingOffset`
+        // relative to startIndex and translate it before every access.
+        let base = pending.startIndex
+        let completeFrameCount = (pending.count - pendingOffset) / frameBytes
         var result: [Int16] = []
-        while pending.count >= frameBytes {
-            result += decoder.decode(Data(pending.prefix(frameBytes)))
-            pending.removeFirst(frameBytes)
+        result.reserveCapacity(completeFrameCount * frameBytes * 2)
+        while pending.count - pendingOffset >= frameBytes {
+            let start = base + pendingOffset
+            let end = start + frameBytes
+            result += decoder.decode(Data(pending[start..<end]))
+            pendingOffset = end - base
         }
+        compactPendingIfNeeded()
         sampleCount += result.count
-        peak = max(peak, result.map { abs(Int($0)) }.max() ?? 0)
+        let framePeak = result.reduce(0) { max($0, abs(Int($1))) }
+        peak = max(peak, framePeak)
         return result
     }
 
     mutating func stop() {
         session = nil
         pending.removeAll()
+        pendingOffset = 0
         decoder.reset()
+    }
+
+    private mutating func compactPendingIfNeeded() {
+        guard pendingOffset > 4_096 || pendingOffset * 2 > pending.count else { return }
+        // Removing the prefix advances `pending.startIndex`; `pendingOffset`
+        // stays relative to that startIndex.
+        pending.removeFirst(pendingOffset)
+        pendingOffset = 0
     }
 }

@@ -84,9 +84,10 @@ final class SocketServer {
         readSource.setEventHandler { [weak self] in
             self?.acceptOne()
         }
-        readSource.setCancelHandler {
-            close(listeningFD)
-        }
+        // The server owns the descriptor and closes it synchronously in stop().
+        // A cancel handler that closes it later could close a newly reused fd after
+        // an immediate restart.
+        readSource.setCancelHandler {}
         source = readSource
         lifecycleLock.lock()
         lifecycleGeneration &+= 1
@@ -105,11 +106,13 @@ final class SocketServer {
         lifecycleLock.unlock()
 
         guard fd >= 0 else { return }
+        let listeningFD = fd
         fd = -1
         let readSource = source
         source = nil
         removeOwnedSocket()
         readSource?.cancel()
+        close(listeningFD)
     }
 
     private func acceptOne() {
@@ -183,6 +186,7 @@ final class SocketServer {
 
     private func readRequestLine(client: Int32) -> Result<Data, RequestError> {
         var request = Data()
+        request.reserveCapacity(max(0, min(maximumRequestBytes, 4096)))
         var chunk = [UInt8](repeating: 0, count: 4096)
         let deadline = DispatchTime.now().uptimeNanoseconds
             + UInt64(max(requestTimeout, 0) * 1_000_000_000)

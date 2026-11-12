@@ -2,6 +2,7 @@ import AVFoundation
 import AudioToolbox
 import CoreAudio
 import Foundation
+import CJHAudioSafety
 
 /// The DualSense has its own HAL device. It never writes to the speakers or
 /// to the Xiaomi device, even when either becomes the system default.
@@ -92,7 +93,11 @@ final class DualSenseSystemAudioOutput {
                 engine.prepare()
                 guard budget.isLive(token) else { throw Self.failure("本次音频准备已取消。") }
                 try engine.start()
-                player.play()
+                // The guarded call reports AVFAudio's Objective-C exception as a
+                // failure; an unguarded play() aborts the whole app.
+                guard JHStartAudioPlayerNode(player) else {
+                    throw Self.failure("无法启动手柄音频输出。")
+                }
                 guard isDedicatedRoute(engine, device: device) else {
                     throw Self.failure("专用麦克风音频路由已变化，未向其他设备供音。")
                 }
@@ -148,7 +153,7 @@ final class DualSenseSystemAudioOutput {
                 // can race cancellation and is stopped by the next worker job.
                 guard budget.markScheduled(reservation) else { return }
                 scheduled = true
-                player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                let accepted = JHScheduleAudioBuffer(player, buffer, .dataPlayedBack) { [weak self] _ in
                     guard let self else { return }
                     self.queue.async {
                         let remaining = self.budget.release(reservation)
@@ -159,6 +164,10 @@ final class DualSenseSystemAudioOutput {
                             self.queue.asyncAfter(deadline: .now() + 0.02) { self.finishDrain(token) }
                         }
                     }
+                }
+                guard accepted else {
+                    fail(token, "无法提交手柄音频缓冲，本次已停止供音。")
+                    return
                 }
             }
         }

@@ -120,9 +120,10 @@ final class MotionJumpCoordinator: ObservableObject {
         sources = Dictionary(uniqueKeysWithValues: available.map { ($0.id, $0) })
         held.formIntersection(sources.keys)
         blockedUntilRelease.formIntersection(sources.keys)
-        devices = available.enumerated().map { index, source in
+        let updatedDevices = available.enumerated().map { index, source in
             MotionJumpDevice(id: source.id, name: "\(source.name)\(available.count > 1 ? " · \(index + 1)" : "")")
         }
+        if devices != updatedDevices { devices = updatedDevices }
         if !devices.contains(where: { $0.id == selectedDeviceID }) { selectedDeviceID = devices.first?.id }
         refreshSensors()
     }

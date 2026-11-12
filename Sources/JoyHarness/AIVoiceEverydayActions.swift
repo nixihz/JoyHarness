@@ -177,7 +177,8 @@ final class AIVoiceMacEverydayEnvironment: AIVoiceEverydayEnvironment {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        // CFGetTypeID above proves the bridge target before this cast.
+        return unsafeBitCast(value, to: AXUIElement.self)
     }
 
     func readWindowFlag(_ attribute: String, window: AXUIElement) -> Bool? {

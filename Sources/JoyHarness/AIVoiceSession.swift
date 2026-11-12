@@ -49,6 +49,10 @@ final class AIVoiceSession: ObservableObject {
     private static let mediaToggleCommand = AIVoiceCommand(
         capabilityID: "media_control", parameters: ["action": "play_pause"]
     )
+    private static let mediaTogglePhrases: Set<String> = [
+        "切换播放暂停", "播放暂停", "切换播放", "切换暂停", "切换播放状态",
+        "toggleplaypause", "toggleplayback", "playpause",
+    ]
 
     var interceptsInput: Bool { phase == .preparing || phase == .listening }
     var isBusy: Bool { interceptsInput || phase == .processing || phase == .executing }
@@ -276,8 +280,7 @@ final class AIVoiceSession: ObservableObject {
             break
         }
         if phrase.hasSuffix("一下") { phrase.removeLast(2) }
-        return ["切换播放暂停", "播放暂停", "切换播放", "切换暂停", "切换播放状态",
-                "toggleplaypause", "toggleplayback", "playpause"].contains(phrase)
+        return Self.mediaTogglePhrases.contains(phrase)
     }
 
     func cancel(reason: String? = nil) {

@@ -51,10 +51,10 @@ struct DualSenseMicrophoneSettingsSection: View {
             }
             Text(L10n.text("组件安装需要管理员验证，并会短暂中断系统声音。", "Installation requires administrator authentication and briefly interrupts system audio."))
                 .font(.caption).foregroundStyle(.secondary)
-            Button(L10n.text("使用 DualSense 作为系统麦克风", "Use DualSense as System Microphone")) {
+            Button(L10n.text("使用 Joy Harness 统一麦克风", "Use Joy Harness Unified Microphone")) {
                 do {
-                    try DualSenseSystemAudioOutput.selectAsDefaultInput()
-                    setupMessage = L10n.text("已切换系统默认输入。请在 Codex 使用系统默认麦克风，或在支持音源选择的应用内选择此设备。", "System input changed. Use the default microphone in Codex, or select this device in apps with an input picker.")
+                    try UnifiedMicrophoneAggregate.selectAsDefaultInput()
+                    setupMessage = L10n.text("已切换到 Joy Harness 统一麦克风。", "Switched to the Joy Harness Unified Microphone.")
                 } catch { setupMessage = error.localizedDescription }
             }.disabled(installing || !componentInstalled)
             Text(L10n.text("此操作修改系统默认输入；可在系统声音设置中切回。选择设备不会自动收音。", "This changes the system default input. Switch back in Sound settings. Selecting the device does not start capture."))

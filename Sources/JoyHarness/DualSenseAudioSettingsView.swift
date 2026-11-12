@@ -3,31 +3,24 @@ import SwiftUI
 struct DualSenseAudioSettingsSection: View {
     @State private var installed = false
     @State private var needsUpdate = false
-    @State private var ready = false
-    @State private var selected = false
     @State private var busy = false
     @State private var message: String?
     @State private var confirmingRemoval = false
 
     var body: some View {
         Section(L10n.text("PS5 手柄麦克风", "PS5 Controller Microphone")) {
-            Text(L10n.text("用 DualSense 内置麦克风进行外部语音输入或 AI 语音。录音时自动开启 Game Mode，采音结束后恢复。", "Use the DualSense microphone for dictation or AI Voice. Game Mode turns on while audio is captured and restores afterward."))
+            Text(L10n.text("启用 DualSense 音源并加入上方的 Joy Harness 统一麦克风。录音时自动开启 Game Mode，采音结束后恢复。", "Enable the DualSense source for the Joy Harness Unified Microphone above. Game Mode turns on while audio is captured and restores afterward."))
                 .font(.caption).foregroundStyle(.secondary)
             LabeledContent(L10n.text("组件", "Component"), value: installed
                 ? (needsUpdate ? L10n.text("需要更新", "Update available") : L10n.text("已安装", "Installed"))
                 : L10n.text("未安装", "Not installed"))
             if installed {
-                LabeledContent(L10n.text("系统输入", "System Input"), value: ready
-                    ? (selected ? L10n.text("DualSense Microphone · 当前默认", "DualSense Microphone · Default") : "DualSense Microphone")
-                    : L10n.text("等待组件或手柄连接", "Waiting for the component or controller"))
-                Button(L10n.text("设为系统麦克风", "Use as System Microphone")) {
-                    do {
-                        try DualSenseAudioInstallation.selectInput()
-                        message = L10n.text("已选择 DualSense Microphone；请在语音软件中使用系统默认输入。", "Selected DualSense Microphone. Use the system default input in your voice app.")
-                    } catch { message = error.localizedDescription }
-                    refresh()
-                }
-                .disabled(busy || !ready || selected)
+                Text(L10n.text(
+                    "组件已就绪；系统输入请在上方“统一麦克风”中选择。",
+                    "The component is ready. Select the system input in Unified Microphone above."
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             if let issue = DualSenseAudioInstallation.prerequisiteIssue {
                 Text(issue).font(.caption).foregroundStyle(.secondary)
@@ -69,8 +62,6 @@ struct DualSenseAudioSettingsSection: View {
     private func refresh() {
         installed = DualSenseAudioInstallation.installed
         needsUpdate = DualSenseAudioInstallation.needsUpdate
-        ready = DualSenseAudioInstallation.deviceID() != nil
-        selected = DualSenseAudioInstallation.selected
     }
     private func run(remove: Bool) {
         busy = true
@@ -82,7 +73,7 @@ struct DualSenseAudioSettingsSection: View {
                 else { try await DualSenseAudioInstallation.install() }
                 message = remove
                     ? L10n.text("手柄麦克风已卸载。", "Controller microphone uninstalled.")
-                    : L10n.text("组件已更新，音频服务正在恢复；就绪后可设为系统麦克风。", "Components updated. Audio services are recovering; select the microphone when ready.")
+                    : L10n.text("组件已更新，音频服务正在恢复；就绪后可在统一麦克风中选择。", "Components updated. Audio services are recovering; select Unified Microphone when ready.")
             } catch is CancellationError {
                 message = L10n.text("已取消，未完成组件更改。", "Cancelled. Component changes were not completed.")
             } catch { message = error.localizedDescription }

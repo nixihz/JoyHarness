@@ -54,7 +54,13 @@ enum RemoteMicrophoneInstallation {
             guard process.terminationStatus == 0 else {
                 let detail = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 if detail.contains("(-128)") { throw CancellationError() }
-                throw failure(detail)
+                let message = detail.isEmpty
+                    ? L10n.text(
+                        "麦克风组件安装失败（退出码 \(process.terminationStatus)）。请检查管理员授权、launchd 服务和音频组件状态。",
+                        "Microphone component installation failed (exit code \(process.terminationStatus)). Check administrator authorization, the launchd service, and the audio components."
+                    )
+                    : detail
+                throw failure(message)
             }
         }.value
     }

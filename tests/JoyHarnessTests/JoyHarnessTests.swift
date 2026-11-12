@@ -214,6 +214,37 @@ struct JoyHarnessTests {
     }
 
     @Test
+    func serialOutputBufferCompactsThePrefixWithoutLosingBytes() {
+        var buffer = SerialOutputBuffer(capacity: 64)
+        var transmitted = Data()
+        var attempt = 0
+
+        let acceptedFirst = buffer.enqueue(Data("first\n".utf8))
+        #expect(acceptedFirst)
+        _ = buffer.drain { pending in
+            defer { attempt += 1 }
+            if attempt == 0 {
+                transmitted.append(pending.prefix(3))
+                return .written(3)
+            }
+            return .wouldBlock
+        }
+        #expect(buffer.pendingByteCount == 3)
+
+        // The next enqueue drops the already written prefix from the buffer.
+        let acceptedSecond = buffer.enqueue(Data("second\n".utf8))
+        #expect(acceptedSecond)
+        let finalDrain = buffer.drain { pending in
+            transmitted.append(pending)
+            return .written(pending.count)
+        }
+        #expect(finalDrain == .empty)
+
+        #expect(String(decoding: transmitted, as: UTF8.self) == "first\nsecond\n")
+        #expect(buffer.pendingByteCount == 0)
+    }
+
+    @Test
     func serialOutputBufferRejectsMessagesBeyondItsBound() {
         var buffer = SerialOutputBuffer(capacity: 5)
 

@@ -1,13 +1,16 @@
 # Joy Harness microphone HAL
 
-Version 4 (1.2.0) publishes only the Xiaomi remote's fixed 48 kHz,
-two-channel Float32 loopback device: **Joy Harness 遥控器麦克风**, UID
+Version 4 (1.2.0) publishes the Xiaomi source's fixed 48 kHz, two-channel
+Float32 loopback device: **Joy Harness 遥控器麦克风**, UID
 `tech.keli.joyharness.microphone.device`, internal device/input/output IDs 2/3/4.
 
 The old `tech.keli.joyharness.dualsense.microphone.device` is no longer
-published or accepted. DualSense capture now belongs to the separately bundled
-[DualSense Audio integration](../DualSenseAudio/JOYHARNESS.md). Updating the
-remote component removes the obsolete input while preserving Xiaomi's UID.
+published or accepted. DualSense capture remains supplied by the separately
+bundled [DualSense Audio integration](../DualSenseAudio/JOYHARNESS.md). Joy
+Harness can expose both source devices through the macOS aggregate input
+`tech.keli.joyharness.aggregate.microphone`, shown as **Joy Harness 统一麦克风**;
+the aggregate keeps the source UIDs stable and avoids changing existing app
+selections.
 
 Version 3 corrected the zero timestamp period to 16384 frames, above the SDK
 minimum of 10923; version 4 retains that clock and all buffering contracts.

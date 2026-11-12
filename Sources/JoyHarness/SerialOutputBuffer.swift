@@ -34,10 +34,14 @@ struct SerialOutputBuffer {
     }
 
     mutating func drain(
-        using writer: (Data) -> SerialWriteAttempt
+        using writer: (Data.SubSequence) -> SerialWriteAttempt
     ) -> SerialDrainResult {
         while pendingByteCount > 0 {
-            let pending = Data(storage[offset...])
+            // Keep the existing storage alive while the writer consumes the pending slice.
+            // Materializing a new Data value here made partial writes copy the whole tail.
+            // `offset` is relative to `storage.startIndex`, which moves forward
+            // whenever a prefix is removed.
+            let pending = storage[(storage.startIndex + offset)...]
             switch writer(pending) {
             case let .written(count):
                 guard count > 0, count <= pending.count else {

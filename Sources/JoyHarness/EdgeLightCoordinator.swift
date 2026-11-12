@@ -32,6 +32,10 @@ final class EdgeLightCoordinator {
     }
 
     func start() {
+        guard observers.isEmpty else {
+            refreshVisibility()
+            return
+        }
         ink.effect = settings.completionEffect
         settings.onEffectChange = { [weak self] effect in self?.ink.effect = effect }
         settings.onPreview = { [weak self] in

@@ -12,10 +12,12 @@ final class RP2040Bridge {
     private var writeSource: DispatchSourceWrite?
     private var reconnectTimer: DispatchSourceTimer?
     private var readBuffer = Data()
+    private var readBufferOffset = 0
     private var connectedPath: String?
     private var rejectedUntil: [String: Date] = [:]
     private let lock = NSLock()
     private var connected = false
+    private var shouldRun = false
     private var outputBuffer = SerialOutputBuffer(capacity: 64_000)
 
     init() {
@@ -36,8 +38,19 @@ final class RP2040Bridge {
     }
 
     func start() {
+        lock.lock()
+        guard !shouldRun else {
+            lock.unlock()
+            return
+        }
+        shouldRun = true
+        lock.unlock()
         queue.async { [weak self] in
             guard let self, self.reconnectTimer == nil else { return }
+            self.lock.lock()
+            let shouldRun = self.shouldRun
+            self.lock.unlock()
+            guard shouldRun else { return }
             let timer = DispatchSource.makeTimerSource(queue: self.queue)
             timer.schedule(deadline: .now(), repeating: 1.0)
             timer.setEventHandler { [weak self] in self?.connectIfNeeded() }
@@ -47,6 +60,9 @@ final class RP2040Bridge {
     }
 
     func stop() {
+        lock.lock()
+        shouldRun = false
+        lock.unlock()
         let cleanup = {
             self.reconnectTimer?.cancel()
             self.reconnectTimer = nil
@@ -110,10 +126,14 @@ final class RP2040Bridge {
             guard rejectedUntil[path] == nil else { continue }
             let fd = open(path, O_RDWR | O_NOCTTY | O_NONBLOCK)
             guard fd >= 0 else { continue }
-            configure(fd)
+            guard configure(fd) else {
+                close(fd)
+                continue
+            }
             descriptor = fd
             connectedPath = path
             readBuffer.removeAll(keepingCapacity: true)
+            readBufferOffset = 0
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             source.setEventHandler { [weak self] in self?.readAvailable() }
             self.source = source
@@ -147,23 +167,23 @@ final class RP2040Bridge {
             .map { "/dev/\($0)" }
     }
 
-    private func configure(_ fd: Int32) {
+    private func configure(_ fd: Int32) -> Bool {
         var settings = termios()
-        guard tcgetattr(fd, &settings) == 0 else { return }
+        guard tcgetattr(fd, &settings) == 0 else { return false }
         cfmakeraw(&settings)
-        cfsetspeed(&settings, speed_t(B115200))
+        guard cfsetspeed(&settings, speed_t(B115200)) == 0 else { return false }
         settings.c_cflag |= tcflag_t(CLOCAL | CREAD)
         settings.c_cc.16 = 1 // VMIN
         settings.c_cc.17 = 0 // VTIME
-        _ = tcsetattr(fd, TCSANOW, &settings)
+        return tcsetattr(fd, TCSANOW, &settings) == 0
     }
 
     private func drainWrites() {
         guard descriptor >= 0 else { return }
         let currentDescriptor = descriptor
         lock.lock()
-        let result = outputBuffer.drain { data in
-            let written = data.withUnsafeBytes { bytes -> Int in
+        let result = outputBuffer.drain { pending in
+            let written = pending.withUnsafeBytes { bytes -> Int in
                 guard let baseAddress = bytes.baseAddress else { return 0 }
                 return Darwin.write(currentDescriptor, baseAddress, bytes.count)
             }
@@ -206,9 +226,10 @@ final class RP2040Bridge {
             return
         }
         readBuffer.append(contentsOf: bytes.prefix(count))
-        while let newline = readBuffer.firstIndex(of: 0x0A) {
-            let lineData = readBuffer.prefix(upTo: newline)
-            readBuffer.removeSubrange(...newline)
+        while readBufferOffset < readBuffer.count,
+              let newline = readBuffer[readBufferOffset...].firstIndex(of: 0x0A) {
+            let lineData = readBuffer[readBufferOffset..<newline]
+            readBufferOffset = newline + 1
             guard let rawLine = String(data: lineData, encoding: .utf8) else { continue }
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty else { continue }
@@ -219,6 +240,13 @@ final class RP2040Bridge {
             print("[agent-deck] RP2040: \(line)")
             DispatchQueue.main.async { [weak self] in self?.onMessage?(line) }
         }
+        compactReadBufferIfNeeded()
+    }
+
+    private func compactReadBufferIfNeeded() {
+        guard readBufferOffset > 4_096 || readBufferOffset * 2 > readBuffer.count else { return }
+        readBuffer.removeFirst(readBufferOffset)
+        readBufferOffset = 0
     }
 
     static func isReadyLine(_ line: String) -> Bool {
@@ -246,6 +274,7 @@ final class RP2040Bridge {
         source = nil
         close(disconnectedDescriptor)
         readBuffer.removeAll(keepingCapacity: true)
+        readBufferOffset = 0
         if connectionChanged {
             DispatchQueue.main.async { [weak self] in self?.onConnectionChange?(false) }
         }

@@ -25,14 +25,24 @@ struct DualSenseExternalControlRouter {
     }
 
     mutating func receive(_ bytes: [UInt8], timestamp: TimeInterval, now: TimeInterval) -> [Effect] {
-        guard timestamp <= now + 0.02, now - timestamp < PSButtonGesture.maximumReportGap,
+        guard timestamp <= now + 0.02,
               lastTimestamp.map({ timestamp > $0 }) ?? true,
               case let .control(frame) = DualSenseBluetoothAudioProtocol.classifyInput(reportID: 0x31, bytes: bytes) else {
             return []
         }
+        let age = now - timestamp
+        // A queued stale report is not evidence of a new interruption by
+        // itself. The watchdog or the next current report will close the
+        // active gesture; dropping it also prevents old input from reviving it.
+        guard age < PSButtonGesture.maximumInterruptionGap else {
+            return []
+        }
         var effects: [Effect] = []
-        if let lastTimestamp, timestamp - lastTimestamp > PSButtonGesture.maximumReportGap {
+        if let lastTimestamp, timestamp - lastTimestamp > PSButtonGesture.maximumInterruptionGap {
             effects = interrupt()
+            // Do not let the report that exposed the interruption revive the
+            // old chord. A fresh neutral report must re-arm the router first.
+            return effects
         }
         lastTimestamp = timestamp
         let options = frame.buttons1 & 0x20 != 0 // physical Options; .menu in GameController
@@ -48,7 +58,10 @@ struct DualSenseExternalControlRouter {
         if cancel && !cancelDown { effects.append(.cancelTap) }
         cancelDown = cancel
         effects.append(.ps(DualSensePSInputSample(isPressed: frame.buttons2 & 1 != 0,
-            leftTriggerValue: Float(frame.leftTrigger) / 255, timestamp: timestamp)))
+            leftTriggerValue: Float(frame.leftTrigger) / 255, timestamp: timestamp,
+            // A delayed report may continue an existing recording, but it may
+            // never start a new microphone after the 250 ms admission window.
+            allowsVoiceStart: age <= PSButtonGesture.maximumReportGap)))
         return effects
     }
 }
@@ -68,7 +81,7 @@ final class DualSenseExternalAudio: ObservableObject {
     func start() {
         guard client == nil else { return }
         stopped = false
-        client = JHDSControlClientCreate(Unmanaged.passUnretained(self).toOpaque()) { context, available, connected, microphone, report, length, timestamp in
+        let createdClient = JHDSControlClientCreate(Unmanaged.passUnretained(self).toOpaque()) { context, available, connected, microphone, report, length, timestamp in
             guard let context else { return }
             MainActor.assumeIsolated {
                 let owner = Unmanaged<DualSenseExternalAudio>.fromOpaque(context).takeUnretainedValue()
@@ -77,10 +90,15 @@ final class DualSenseExternalAudio: ObservableObject {
                               timestamp: Double(timestamp) / 1_000_000_000)
             }
         }
+        guard let client = createdClient else {
+            stopped = true
+            return
+        }
+        self.client = client
         watchdog = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, let last = self.router.lastTimestamp,
-                      ProcessInfo.processInfo.systemUptime - last > PSButtonGesture.maximumReportGap else { return }
+                      ProcessInfo.processInfo.systemUptime - last > PSButtonGesture.maximumInterruptionGap else { return }
                 self.router.interrupt().forEach { self.onControl?($0) }
             }
         }
@@ -101,6 +119,7 @@ final class DualSenseExternalAudio: ObservableObject {
         }
     }
     func stop() {
+        guard !stopped else { return }
         stopped = true
         watchdog?.invalidate(); watchdog = nil
         if let client { JHDSControlClientStop(client) }

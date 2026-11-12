@@ -26,7 +26,12 @@ struct PSButtonGesture {
 
     static let triggerPressThreshold: Float = 0.55
     static let triggerReleaseThreshold: Float = 0.10
+    /// A PS press must still be fresh before it can start a microphone.
     static let maximumReportGap: TimeInterval = 0.25
+    /// Bluetooth control reports can briefly arrive slower than the start
+    /// admission window. Keep a recording alive through that jitter, while
+    /// still cancelling a genuinely stalled input stream.
+    static let maximumInterruptionGap: TimeInterval = 0.75
     private var phase: Phase = .awaitingNeutral
     private(set) var isPressed = false
     private var leftTriggerValue: Float = 0
@@ -59,7 +64,7 @@ struct PSButtonGesture {
         if let lastTimestamp, sample.timestamp <= lastTimestamp { return [] }
         var effects: [Effect] = []
         if let lastTimestamp, needsInputWatchdog,
-           sample.timestamp - lastTimestamp > Self.maximumReportGap {
+           sample.timestamp - lastTimestamp > Self.maximumInterruptionGap {
             effects = interrupt()
         }
         lastTimestamp = sample.timestamp

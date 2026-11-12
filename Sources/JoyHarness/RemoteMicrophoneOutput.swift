@@ -2,6 +2,7 @@ import AVFoundation
 import AudioToolbox
 import CoreAudio
 import Foundation
+import CJHAudioSafety
 
 protocol RemoteMicrophonePlayback: AnyObject {
     func schedule(_ pcm: [Int16], completion: @escaping () -> Void) -> Bool
@@ -240,6 +241,8 @@ final class RemoteMicrophoneOutput {
     }
 
     func stop() {
+        guard playback != nil || accepting || draining || queuedSamples > 0 ||
+            scheduledBufferCount > 0 || !drainCompletions.isEmpty else { return }
         generation += 1
         playback?.stop()
         playback = nil
@@ -276,7 +279,7 @@ final class RemoteMicrophoneOutput {
         return device
     }
 
-    fileprivate static func deviceID() -> AudioDeviceID? {
+    static func deviceID() -> AudioDeviceID? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0
@@ -299,23 +302,30 @@ final class RemoteMicrophoneOutput {
             return true
         }
     }
+
 }
 
 private final class CoreAudioRemoteMicrophonePlayback: RemoteMicrophonePlayback {
-    private let engine = AVAudioEngine()
-    private let player = AVAudioPlayerNode()
     private let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
+    private var engine: AVAudioEngine
+    private var player: AVAudioPlayerNode
 
     init() throws {
-        try selectOutputDevice()
+        let engine = AVAudioEngine()
+        try Self.selectOutputDevice(on: engine)
+        let player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
+        self.engine = engine
+        self.player = player
         engine.prepare()
         try engine.start()
-        player.play()
+        guard JHStartAudioPlayerNode(player) else {
+            throw RemoteMicrophoneOutput.outputError("无法启动遥控器音频输出")
+        }
     }
 
-    private func selectOutputDevice() throws {
+    private static func selectOutputDevice(on engine: AVAudioEngine) throws {
         // Permission can be revoked after the engine was prepared, so recovery
         // must also fail before accessing the HAL output unit.
         try RemoteMicrophoneOutput.requireRecordingAuthorization()
@@ -334,23 +344,50 @@ private final class CoreAudioRemoteMicrophonePlayback: RemoteMicrophonePlayback 
               let samples = buffer.floatChannelData?[0] else { return false }
         buffer.frameLength = AVAudioFrameCount(pcm.count)
         for (index, value) in pcm.enumerated() { samples[index] = Float(value) / 32768 }
-        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in completion() }
-        return true
+        return JHScheduleAudioBuffer(player, buffer, .dataPlayedBack) { _ in completion() }
     }
 
     func recoverFromInterruption() -> Bool {
         do {
             if !engine.isRunning {
-                try selectOutputDevice()
+                try Self.selectOutputDevice(on: engine)
                 engine.prepare()
                 try engine.start()
-                player.play()
-            } else if !player.isPlaying {
-                player.play()
             }
-            return engine.isRunning
+            guard engine.isRunning else { return false }
+            if !player.isPlaying {
+                // AVFAudio raises an Objective-C exception when the player is
+                // started after the engine rebuilt its graph. The guarded call
+                // reports that as a failure so the graph can be rebuilt.
+                guard JHStartAudioPlayerNode(player) else { return rebuildGraph() }
+            }
+            return player.isPlaying
         } catch {
             print("[agent-deck] Xiaomi voice output resume failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    /// The engine keeps a stale player node after an audio device
+    /// reconfiguration, and AVFAudio refuses to start it. Build a fresh graph
+    /// instead of reviving the detached node.
+    private func rebuildGraph() -> Bool {
+        let engine = AVAudioEngine()
+        do {
+            try Self.selectOutputDevice(on: engine)
+            let player = AVAudioPlayerNode()
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: format)
+            engine.prepare()
+            try engine.start()
+            guard JHStartAudioPlayerNode(player) else { return false }
+            self.player.stop()
+            self.engine.stop()
+            self.engine = engine
+            self.player = player
+            return true
+        } catch {
+            print("[agent-deck] Xiaomi voice output rebuild failed: \(error.localizedDescription)")
             return false
         }
     }

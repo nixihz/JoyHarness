@@ -9,6 +9,14 @@ let package = Package(
     ],
     targets: [
         .target(name: "CDualSenseControlClient", path: "Sources/CDualSenseControlClient", publicHeadersPath: "include"),
+        // Objective-C exception guard for AVFAudio. Swift cannot catch an
+        // NSException, so the player node calls are routed through here.
+        .target(
+            name: "CJHAudioSafety",
+            path: "Sources/CJHAudioSafety",
+            publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-fobjc-arc"])]
+        ),
         // Fixed, portable Opus sources; statically linked, with no runtime dylib lookup.
         .target(
             name: "CJoyHarnessOpus",
@@ -36,6 +44,7 @@ let package = Package(
             dependencies: [
                 "CJoyHarnessOpus",
                 "CDualSenseControlClient",
+                "CJHAudioSafety",
                 .product(name: "Sparkle", package: "Sparkle"),
             ],
             path: "Sources/JoyHarness",
@@ -67,7 +76,7 @@ let package = Package(
         ),
         .testTarget(
             name: "JoyHarnessTests",
-            dependencies: ["JoyHarness"],
+            dependencies: ["JoyHarness", "CJHAudioSafety"],
             path: "Tests/JoyHarnessTests"
         ),
     ]

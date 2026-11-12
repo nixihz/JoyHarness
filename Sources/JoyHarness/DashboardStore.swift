@@ -328,6 +328,10 @@ final class StatusRepository {
     private let freshnessInterval: TimeInterval
     private let now: () -> Date
     private let reportError: (String) -> Void
+    private let fractionalTimestampFormatter: ISO8601DateFormatter
+    private let timestampFormatter: ISO8601DateFormatter
+    private let decoder: JSONDecoder
+    private let encoder: JSONEncoder
 
     private(set) var lastSuccessfulRead: Date?
     private(set) var lastError: StatusRepositoryError?
@@ -342,6 +346,20 @@ final class StatusRepository {
         self.freshnessInterval = freshnessInterval
         self.now = now
         self.reportError = reportError
+
+        let fractionalTimestampFormatter = ISO8601DateFormatter()
+        fractionalTimestampFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        self.fractionalTimestampFormatter = fractionalTimestampFormatter
+
+        let timestampFormatter = ISO8601DateFormatter()
+        timestampFormatter.formatOptions = [.withInternetDateTime]
+        self.timestampFormatter = timestampFormatter
+
+        self.decoder = JSONDecoder()
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        self.encoder = encoder
     }
 
     func read() -> StatusRepositorySnapshot {
@@ -362,7 +380,7 @@ final class StatusRepository {
 
         let status: DashboardStatus
         do {
-            status = try JSONDecoder().decode(DashboardStatus.self, from: data)
+            status = try decoder.decode(DashboardStatus.self, from: data)
         } catch {
             return unavailable(.decode(error.localizedDescription))
         }
@@ -370,7 +388,7 @@ final class StatusRepository {
         guard status.slots.count == 6 else {
             return unavailable(.invalidSlotCount(status.slots.count))
         }
-        guard let payloadDate = Self.parseTimestamp(status.timestamp) else {
+        guard let payloadDate = parseTimestamp(status.timestamp) else {
             return unavailable(.invalidTimestamp(status.timestamp))
         }
 
@@ -401,8 +419,6 @@ final class StatusRepository {
 
         let data: Data
         do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             data = try encoder.encode(status)
         } catch {
             return failWrite(.encode(error.localizedDescription))
@@ -434,14 +450,11 @@ final class StatusRepository {
         return false
     }
 
-    private static func parseTimestamp(_ value: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) {
+    private func parseTimestamp(_ value: String) -> Date? {
+        if let date = fractionalTimestampFormatter.date(from: value) {
             return date
         }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        return timestampFormatter.date(from: value)
     }
 
     private static func writeToStandardError(_ message: String) {
@@ -489,9 +502,12 @@ final class DashboardStore: ObservableObject {
 
     func reload() {
         let snapshot = repository.read()
-        freshness = snapshot.freshness
-        lastSuccessfulRead = snapshot.lastSuccessfulRead
-        statusError = snapshot.error
+        if freshness != snapshot.freshness { freshness = snapshot.freshness }
+        if lastSuccessfulRead != snapshot.lastSuccessfulRead {
+            lastSuccessfulRead = snapshot.lastSuccessfulRead
+        }
+        if statusError != snapshot.error { statusError = snapshot.error }
+
         let decoded = snapshot.status ?? .empty
         if snapshot.freshness != .fresh || decoded.controllerConnected != true ||
             decoded.controllerFamily != status.controllerFamily || decoded.operationMode != status.operationMode {
@@ -510,8 +526,8 @@ final class DashboardStore: ObservableObject {
     }
 
     func clearControllerInputs() {
-        pressedControllerInputs.removeAll()
-        lastControllerInputs.removeAll()
+        if !pressedControllerInputs.isEmpty { pressedControllerInputs.removeAll() }
+        if !lastControllerInputs.isEmpty { lastControllerInputs.removeAll() }
     }
 
     @discardableResult

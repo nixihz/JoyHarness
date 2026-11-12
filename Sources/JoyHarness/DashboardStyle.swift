@@ -248,7 +248,6 @@ enum DashboardSystemSettings {
 }
 
 struct DashboardSettingsButton: View {
-    @EnvironmentObject private var coordinator: SettingsCoordinator
     var tab: SettingsCoordinator.Tab = .controllerMapping
 
     private var title: String {
@@ -257,17 +256,7 @@ struct DashboardSettingsButton: View {
     private var symbol: String { tab == .controllerMapping ? "slider.horizontal.3" : "gearshape" }
 
     var body: some View {
-        if #available(macOS 14.0, *) {
-            OpenSettingsButton(tab: tab) { Label(title, systemImage: symbol) }
-                .help(title)
-        } else {
-            Button {
-                coordinator.select(tab)
-                NSApp.sendAction(Selector(("showPreferencesWindow:")), to: nil, from: nil)
-            } label: {
-                Label(title, systemImage: symbol)
-            }
+        OpenSettingsButton(tab: tab) { Label(title, systemImage: symbol) }
             .help(title)
-        }
     }
 }

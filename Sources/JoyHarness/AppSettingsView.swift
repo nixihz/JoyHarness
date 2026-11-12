@@ -119,6 +119,7 @@ private struct GeneralSettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            UnifiedMicrophoneSettingsSection()
             DualSenseAudioSettingsSection()
             Section(L10n.text("遥控器麦克风", "Remote Microphone")) {
                 Text(L10n.text(
@@ -134,13 +135,6 @@ private struct GeneralSettingsView: View {
                             : L10n.text("请在系统设置 → 隐私与安全性 → 麦克风中允许 Joy Harness。", "Allow Joy Harness in System Settings → Privacy & Security → Microphone.")
                     }
                 }
-                Button(L10n.text("使用遥控器作为系统麦克风", "Use Remote as System Microphone")) {
-                    do {
-                        try RemoteMicrophoneOutput.selectAsDefaultInput()
-                        remoteVoiceMessage = L10n.text("已选择 Joy Harness 遥控器麦克风；请在语音应用中使用系统默认输入。", "Selected Joy Harness Remote Microphone; use the system default input in your voice app.")
-                    } catch { remoteVoiceMessage = error.localizedDescription }
-                }
-                .disabled(installingMicrophone)
                 Text(remoteVoiceMessage ?? (remoteComponentNeedsUpdate
                     ? L10n.text("麦克风组件有更新；安装需要管理员验证，并会短暂中断声音。", "A microphone component update is available. Installation requires administrator authentication and briefly interrupts audio.")
                     : remoteComponentInstalled
@@ -157,7 +151,7 @@ private struct GeneralSettingsView: View {
                         defer { installingMicrophone = false }
                         do {
                             try await RemoteMicrophoneInstallation.install()
-                            remoteVoiceMessage = L10n.text("麦克风组件已安装，音频服务正在重新加载。稍后点击“使用遥控器作为系统麦克风”。", "Microphone installed; the audio service is reloading. Select Use Remote as System Microphone shortly.")
+                            remoteVoiceMessage = L10n.text("麦克风组件已安装，音频服务正在重新加载。稍后在上方选择“统一麦克风”。", "Microphone installed; the audio service is reloading. Select Unified Microphone above shortly.")
                         } catch is CancellationError {
                             remoteVoiceMessage = L10n.text("已取消启用麦克风组件。", "Microphone installation cancelled.")
                         } catch {

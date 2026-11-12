@@ -215,11 +215,30 @@ final class CodexThreadProvider {
     }
 
     private func consume(_ data: Data) {
+        guard health != .stopped else { return }
         outputBuffer.append(data)
-        while let newline = outputBuffer.firstIndex(of: 0x0A) {
-            let line = outputBuffer[..<newline]
-            outputBuffer.removeSubrange(...newline)
-            consumeLine(Data(line))
+
+        // Copy the stream to a plain byte array before scanning it. The
+        // readability callback can race cleanup/restart boundaries, and
+        // slicing Data while that happens can trap inside Foundation.
+        let bytes = Array(outputBuffer)
+        guard !bytes.isEmpty else { return }
+
+        var consumed = 0
+        for index in bytes.indices where bytes[index] == 0x0A {
+            consumeLine(Data(bytes[consumed..<index]))
+            consumed = index + 1
+        }
+
+        if consumed > 0 {
+            outputBuffer.removeFirst(min(consumed, outputBuffer.count))
+        }
+
+        // A partial line can grow indefinitely if the child emits malformed
+        // output without a newline. Drop an unusable frame before it becomes
+        // an unbounded memory allocation.
+        if outputBuffer.count > 65_536 {
+            outputBuffer.removeAll(keepingCapacity: true)
         }
     }
 

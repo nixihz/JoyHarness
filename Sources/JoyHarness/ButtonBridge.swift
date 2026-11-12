@@ -1696,14 +1696,14 @@ final class ButtonBridge {
             guard let self else { return }
             self.psInputTimeout = nil
             guard self.psGesture.needsInputWatchdog, let last = self.psGesture.lastTimestamp else { return }
-            if self.homeButtonClock() - last >= PSButtonGesture.maximumReportGap {
+            if self.homeButtonClock() - last >= PSButtonGesture.maximumInterruptionGap {
                 self.interruptDualSensePSInput(allowLegacyFallback: false)
             } else {
                 self.schedulePSInputTimeoutIfNeeded()
             }
         }
         psInputTimeout = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + PSButtonGesture.maximumReportGap, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + PSButtonGesture.maximumInterruptionGap, execute: work)
     }
 
     private func performPSGestureEffects(

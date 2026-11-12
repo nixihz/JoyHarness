@@ -84,15 +84,23 @@ struct PSButtonGestureTests {
         #expect(overlay.ingest(sample(false, 0.1), voiceEnabled: true).isEmpty)
     }
 
+    @Test func shortReportPauseWhilePSReleasedKeepsVoiceAlive() {
+        var gesture = armed()
+        _ = gesture.ingest(sample(true, 0, l2: 1), voiceEnabled: true)
+        _ = gesture.ingest(sample(false, 0.1, l2: 1), voiceEnabled: true)
+        #expect(gesture.ingest(sample(false, 0.4, l2: 1), voiceEnabled: true).isEmpty)
+        #expect(gesture.ingest(sample(false, 0.5), voiceEnabled: true) == [.submitVoice])
+    }
+
     @Test func lostReportsWhilePSReleasedCancelVoiceAndRequireBothNeutral() {
         var gesture = armed()
         _ = gesture.ingest(sample(true, 0, l2: 1), voiceEnabled: true)
         _ = gesture.ingest(sample(false, 0.1, l2: 1), voiceEnabled: true)
-        #expect(gesture.ingest(sample(false, 0.5, l2: 1), voiceEnabled: true) == [.cancelVoice])
-        #expect(gesture.ingest(sample(true, 0.6, l2: 1), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(true, 0.7), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(false, 0.8), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(true, 0.9), voiceEnabled: true) == [.showSwitcher])
+        #expect(gesture.ingest(sample(false, 0.9, l2: 1), voiceEnabled: true) == [.cancelVoice])
+        #expect(gesture.ingest(sample(true, 1.0, l2: 1), voiceEnabled: true).isEmpty)
+        #expect(gesture.ingest(sample(true, 1.1), voiceEnabled: true).isEmpty)
+        #expect(gesture.ingest(sample(false, 1.2), voiceEnabled: true).isEmpty)
+        #expect(gesture.ingest(sample(true, 1.3), voiceEnabled: true) == [.showSwitcher])
     }
 
     @Test func cancelAndInterruptNeverSubmitAndRequireFullTriggerRelease() {
@@ -184,6 +192,11 @@ struct PSButtonGestureTests {
         }
         #expect(usbSample?.isPressed == true)
         #expect(usbSample?.leftTriggerValue == 0.8)
+        let strippedUSB = Array(usb.dropFirst()).withUnsafeBufferPointer {
+            DualSenseInputReport.psInputSample(in: $0, transport: .usb, timestamp: 10.5)
+        }
+        #expect(strippedUSB?.isPressed == true)
+        #expect(strippedUSB?.leftTriggerValue == 0.8)
         var bluetooth = [UInt8](repeating: 0, count: 78)
         bluetooth[0] = 0x31; bluetooth[1] = 0x01; bluetooth[6] = 0; bluetooth[11] = 1
         let bluetoothSample = bluetooth.withUnsafeBufferPointer {
@@ -325,6 +338,8 @@ struct PSButtonBridgeTests {
         send(bridge, true, now - 0.01, l2: 1)
         send(bridge, false, now, l2: 1)
         try await Task.sleep(for: .milliseconds(350))
+        #expect(cancelled == 0)
+        try await Task.sleep(for: .milliseconds(500))
         #expect(cancelled == 1)
         #expect(submitted == 0)
         send(bridge, false, ProcessInfo.processInfo.systemUptime)

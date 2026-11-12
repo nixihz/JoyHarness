@@ -104,7 +104,11 @@ enum DualSenseInputReport {
         timestamp: TimeInterval
     ) -> DualSensePSInputSample? {
         guard let pressed = isHomeButtonPressed(in: report, transport: transport) else { return nil }
-        let triggerIndex = transport == .usb ? 5 : 6
+        let triggerIndex: Int
+        switch transport {
+        case .usb: triggerIndex = report.count == 63 ? 4 : 5
+        case .bluetooth: triggerIndex = 6
+        }
         return DualSensePSInputSample(
             isPressed: pressed,
             leftTriggerValue: Float(report[triggerIndex]) / 255,
@@ -120,12 +124,21 @@ enum DualSenseInputReport {
         in report: UnsafeBufferPointer<UInt8>,
         transport: DualSenseHIDTransport
     ) -> Bool? {
-        let (reportID, homeButtonIndex): (UInt8, Int) = switch transport {
-        case .usb: (0x01, 10)
-        case .bluetooth: (0x31, 11)
+        let homeButtonIndex: Int
+        switch transport {
+        case .usb:
+            guard report.count == 63 || report.count == 64 else { return nil }
+            if report.count == 64 {
+                guard report[0] == 0x01 else { return nil }
+                homeButtonIndex = 10
+            } else {
+                homeButtonIndex = 9
+            }
+        case .bluetooth:
+            guard report.count == 78, report[0] == 0x31 else { return nil }
+            guard report[1] & 0x0f == 0x01 else { return nil }
+            homeButtonIndex = 11
         }
-        guard report.count == (transport == .usb ? 64 : 78), report[0] == reportID else { return nil }
-        if transport == .bluetooth, report[1] & 0x0f != 0x01 { return nil }
         return report[homeButtonIndex] & 0x01 != 0
     }
 }
@@ -381,9 +394,8 @@ final class DualSenseHIDOutput {
         switch configuration.transport {
         case .usb:
             // USB HID can likewise include or omit the separate report ID.
-            guard reportID == 0x01 else { return }
-            let normalized = bytes.count == 63 ? [UInt8(0x01)] + bytes : bytes
-            guard let sample = normalized.withUnsafeBufferPointer({
+            guard reportID == 0x01, bytes.count == 63 || bytes.count == 64 else { return }
+            guard let sample = bytes.withUnsafeBufferPointer({
                 DualSenseInputReport.psInputSample(in: $0, transport: .usb, timestamp: now)
             }) else { return }
             enqueuePS(sample, generation: generation)

@@ -357,6 +357,7 @@ final class JoyConHIDMotionManager {
                 CFRunLoopGetMain(),
                 CFRunLoopMode.defaultMode.rawValue
             )
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
             print("[agent-deck] Joy-Con HID motion manager open failed: \(result)")
             return
         }
@@ -386,6 +387,7 @@ final class JoyConHIDMotionManager {
     }
 
     fileprivate func add(_ device: IOHIDDevice) {
+        guard manager != nil else { return }
         let id = ObjectIdentifier(device)
         guard endpoints[id] == nil,
               let productID = (IOHIDDeviceGetProperty(
@@ -425,6 +427,7 @@ final class JoyConHIDMotionManager {
     }
 
     fileprivate func remove(_ device: IOHIDDevice) {
+        guard manager != nil else { return }
         let id = ObjectIdentifier(device)
         guard let endpoint = endpoints.removeValue(forKey: id) else { return }
         endpoint.close()

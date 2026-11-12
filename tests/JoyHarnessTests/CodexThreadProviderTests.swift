@@ -98,6 +98,20 @@ struct CodexThreadProviderTests {
     }
 
     @Test
+    func diagnosticBufferKeepsTheNewestBytesAfterCompactingThePrefix() {
+        var diagnostics = CodexDiagnosticBuffer(capacity: 8)
+
+        diagnostics.append(Data("12345".utf8))
+        diagnostics.append(Data("67890".utf8))
+        // The buffer is already over capacity, so this append drops the
+        // consumed prefix before storing the new bytes.
+        diagnostics.append(Data("AB".utf8))
+
+        #expect(diagnostics.byteCount == 8)
+        #expect(diagnostics.text == "567890AB")
+    }
+
+    @Test
     func explicitStartAfterStopBeginsWithFreshBackoff() {
         var recovery = CodexThreadRecoveryStateMachine()
         recovery.start()

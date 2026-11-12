@@ -118,13 +118,17 @@ final class ControllerHub {
     var onAIVoiceCancel: (() -> Void)?
 
     var aiVoiceInputIssue: String? {
-        let ids = families.filter { $0.value == .dualSense }.map(\.key)
-        guard !ids.isEmpty else { return L10n.text("请连接 DualSense 手柄以使用 L2 + PS 语音。", "Connect a DualSense to use L2 + PS voice.") }
-        guard ids.count == 1 else { return L10n.text("检测到多只 DualSense；请只保留一只连接后使用语音。", "Multiple DualSense controllers detected. Connect only one to use voice.") }
-        guard sessions[ids[0]]?.hasReliableAIVoiceInput == true else {
-            return L10n.text("尚未收到可靠的手柄输入，语音暂不可用；请松开 L2 和 PS 后重新连接手柄。", "Reliable controller input is unavailable. Release L2 and PS, then reconnect the controller to use voice.")
+        switch familySessionSelection(.dualSense) {
+        case .none:
+            return L10n.text("请连接 DualSense 手柄以使用 L2 + PS 语音。", "Connect a DualSense to use L2 + PS voice.")
+        case .multiple:
+            return L10n.text("检测到多只 DualSense；请只保留一只连接后使用语音。", "Multiple DualSense controllers detected. Connect only one to use voice.")
+        case .one(let id):
+            guard sessions[id]?.hasReliableAIVoiceInput == true else {
+                return L10n.text("尚未收到可靠的手柄输入，语音暂不可用；请松开 L2 和 PS 后重新连接手柄。", "Reliable controller input is unavailable. Release L2 and PS, then reconnect the controller to use voice.")
+            }
+            return nil
         }
-        return nil
     }
 
     var batterySnapshot: ControllerBatterySnapshot? {
@@ -295,13 +299,16 @@ final class ControllerHub {
     /// Raw HID reports the button even when GameController has not surfaced the
     /// device yet, so fall back to the selected session rather than drop it.
     func handleRawHomeButton(for family: ControllerFamily, isPressed: Bool) {
-        let matchingIDs = families.filter { $0.value == family }.map(\.key)
         // The legacy HID callback has no endpoint identity. Never combine one
         // DualSense's PS with another DualSense's L2 or voice session.
-        guard matchingIDs.count <= 1 else { return }
-        let matchingID = matchingIDs.first
-        let session = matchingID.flatMap { sessions[$0] } ?? selectedSession
-        session?.handleRawHomeButton(isPressed: isPressed)
+        switch familySessionSelection(family) {
+        case .multiple:
+            return
+        case .one(let id):
+            sessions[id]?.handleRawHomeButton(isPressed: isPressed)
+        case .none:
+            selectedSession?.handleRawHomeButton(isPressed: isPressed)
+        }
     }
 
     private var externalAudioControls = false
@@ -310,7 +317,12 @@ final class ControllerHub {
     func setExternalAudioState(available: Bool, capturing: Bool) {
         externalAudioControls = available
         externalAudioCapturing = capturing
-        let hasUniqueOwner = families.values.filter { $0 == .dualSense }.count == 1
+        let hasUniqueOwner: Bool
+        if case .one = familySessionSelection(.dualSense) {
+            hasUniqueOwner = true
+        } else {
+            hasUniqueOwner = false
+        }
         for (id, family) in families where family == .dualSense {
             let routesExternally = available && hasUniqueOwner
             if sessions[id]?.usesExternalVoiceControls == true && !routesExternally {
@@ -322,8 +334,8 @@ final class ControllerHub {
     }
 
     func handleExternalAudioControl(_ effect: DualSenseExternalControlRouter.Effect) {
-        let ids = families.filter { $0.value == .dualSense }.map(\.key)
-        guard ids.count == 1, let session = sessions[ids[0]] else {
+        guard case .one(let id) = familySessionSelection(.dualSense),
+              let session = sessions[id] else {
             interruptDualSensePSInput(); return
         }
         switch effect {
@@ -335,8 +347,7 @@ final class ControllerHub {
     }
 
     func handleDualSensePSInput(_ sample: DualSensePSInputSample) {
-        let matchingIDs = families.filter { $0.value == .dualSense }.map(\.key)
-        guard matchingIDs.count == 1, let id = matchingIDs.first else {
+        guard case .one(let id) = familySessionSelection(.dualSense) else {
             interruptDualSensePSInput()
             return
         }
@@ -443,6 +454,22 @@ final class ControllerHub {
         return sessions.values.first ?? remoteSession
     }
 
+    private enum FamilySessionSelection {
+        case none
+        case one(String)
+        case multiple
+    }
+
+    private func familySessionSelection(_ family: ControllerFamily) -> FamilySessionSelection {
+        var selectedID: String?
+        for (id, currentFamily) in families where currentFamily == family {
+            guard selectedID == nil else { return .multiple }
+            selectedID = id
+        }
+        guard let selectedID else { return .none }
+        return .one(selectedID)
+    }
+
     func refreshControllers(preferCurrent: Bool = false) {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -500,13 +527,18 @@ final class ControllerHub {
         // device is selected: it also fires for passive activity such as a
         // pad waking up. A real button press switches the selection instead;
         // see handleInputState.
-        if preferCurrent, selectedControllerID == nil, let current = currentControllerProvider() {
-            let id = Self.controllerID(current)
-            if sessions[id] != nil { selectedControllerID = id }
+        var currentController: GCController?
+        if preferCurrent, selectedControllerID == nil {
+            currentController = currentControllerProvider()
+            if let currentController {
+                let id = Self.controllerID(currentController)
+                if sessions[id] != nil { selectedControllerID = id }
+            }
         }
         if selectedControllerID == nil || !hasLiveSession(for: selectedControllerID) {
+            let current = currentController ?? currentControllerProvider()
             selectedControllerID = standard
-                .first(where: { $0 === currentControllerProvider() })
+                .first(where: { $0 === current })
                 .map(Self.controllerID)
                 ?? standard.first.map(Self.controllerID)
         }
@@ -584,7 +616,7 @@ final class ControllerHub {
         }
         session.shouldSuppressPTTInput = { [weak self] input in
             guard let self, self.families[id] == .dualSense,
-                  self.families.values.filter({ $0 == .dualSense }).count == 1 else { return false }
+                  case .one = self.familySessionSelection(.dualSense) else { return false }
             return !self.externalAudioControls && self.shouldRouteDualSensePTT?(input) == true
         }
         session.aiVoiceEnabled = aiVoiceEnabled

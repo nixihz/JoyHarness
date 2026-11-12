@@ -205,6 +205,7 @@ final class XiaomiRemoteHIDManager {
                 CFRunLoopGetMain(),
                 CFRunLoopMode.defaultMode.rawValue
             )
+            IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
             let code = String(format: "0x%08x", UInt32(bitPattern: result))
             print("[agent-deck] Xiaomi Remote HID manager open failed: \(result) (\(code))")
             return
@@ -244,6 +245,7 @@ final class XiaomiRemoteHIDManager {
     }
 
     fileprivate func deviceMatched(_ device: IOHIDDevice) {
+        guard manager != nil else { return }
         let id = ObjectIdentifier(device)
         guard connectedDevices.insert(id).inserted else { return }
         volumeGuard.update(mapping: operationMode == .mapping)
@@ -256,6 +258,7 @@ final class XiaomiRemoteHIDManager {
     }
 
     fileprivate func deviceRemoved(_ device: IOHIDDevice) {
+        guard manager != nil else { return }
         let id = ObjectIdentifier(device)
         connectedDevices.remove(id)
         if connectedDevices.isEmpty && isConnected {
@@ -271,6 +274,7 @@ final class XiaomiRemoteHIDManager {
     }
 
     fileprivate func handleValue(_ value: IOHIDValue) {
+        guard manager != nil else { return }
         let element = IOHIDValueGetElement(value)
         let usagePage = IOHIDElementGetUsagePage(element)
         let usage = IOHIDElementGetUsage(element)

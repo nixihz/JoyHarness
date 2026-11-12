@@ -125,32 +125,9 @@ struct AIVoiceSettingsOpener: View {
     let install: (@escaping () -> Void) -> Void
 
     var body: some View {
-        if #available(macOS 14.0, *) {
-            ModernVoiceSettingsOpener(coordinator: coordinator, install: install)
-        } else {
-            Color.clear.onAppear {
-                install {
-                    coordinator.select(.aiVoice)
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-            }.accessibilityHidden(true)
-        }
-    }
-}
-
-@available(macOS 14.0, *)
-private struct ModernVoiceSettingsOpener: View {
-    @Environment(\.openSettings) private var openSettings
-    @ObservedObject var coordinator: SettingsCoordinator
-    let install: (@escaping () -> Void) -> Void
-
-    var body: some View {
         Color.clear.onAppear {
-            let openSettings = openSettings
             install {
-                coordinator.select(.aiVoice)
-                openSettings()
+                coordinator.presentSettings(.aiVoice)
                 NSApp.activate(ignoringOtherApps: true)
             }
         }.accessibilityHidden(true)
