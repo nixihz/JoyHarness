@@ -1,0 +1,16 @@
+name: joy-harness
+title: Joy Harness
+title_i18n:
+  zh: Joy Harness
+  en: Joy Harness
+description: 把手柄变成 Codex 的物理控制台：摇杆移动指针，按键切换六个任务槽、批准权限、按住说话。
+description_i18n:
+  en: Turn a game controller into a physical console for Codex on macOS.
+type: frontend
+version: 1.0.0
+entry: dist
+route: /x/joy-harness
+access: public
+runtime:
+  type: static
+logo: dist/assets/icon-192.png
