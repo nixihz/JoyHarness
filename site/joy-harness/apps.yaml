@@ -7,7 +7,7 @@ description: 把手柄变成 Codex 的物理控制台：摇杆移动指针，按
 description_i18n:
   en: Turn a game controller into a physical console for Codex on macOS.
 type: frontend
-version: 1.0.0
+version: 1.0.1
 entry: dist
 route: /x/joy-harness
 access: public
