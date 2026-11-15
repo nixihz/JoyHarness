@@ -29,6 +29,7 @@ htmlcov/
 # Logs and generated output
 *.log
 dist/
+site/outputs/
 firmware/rp2040/build/
 
 .agents/skills
