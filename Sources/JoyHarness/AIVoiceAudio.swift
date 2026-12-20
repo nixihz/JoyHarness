@@ -1,4 +1,5 @@
 import AVFoundation
+import CJHAudioSafety
 import CoreAudio
 import Foundation
 
@@ -10,14 +11,15 @@ struct AIVoiceRecording: Sendable {
 }
 
 enum AIVoiceAudioError: LocalizedError {
-    case microphonePermission, unavailableInput, conversionFailed, noAudio, inputChanged, tooLong
+    case microphonePermission, unavailableInput, selectedInputUnavailable, conversionFailed, noAudio, inputChanged, tooLong
     case untrustedTiming, memoryLimit
 
     var errorDescription: String? {
         switch self {
         case .microphonePermission: "请在系统设置中允许 Joy Harness 使用麦克风。"
         case .unavailableInput: "当前系统默认麦克风不可用。"
-        case .conversionFailed: "无法处理麦克风音频，请重新选择系统输入设备。"
+        case .selectedInputUnavailable: "所选麦克风当前不可用，请重新连接或在 AI 语音设置中选择其他输入。"
+        case .conversionFailed: "无法处理麦克风音频，请在 AI 语音设置中选择其他输入。"
         case .noAudio: "没有收到有效声音，请看到聆听提示后再说话。"
         case .inputChanged: "麦克风配置已变化，本次录音已取消，请松开 L2 后重新按住，再点一下 PS。"
         case .tooLong: "录音已达到 60 秒，本次已取消。"
@@ -27,8 +29,8 @@ enum AIVoiceAudioError: LocalizedError {
     }
 }
 
-/// The recorder has no network or file output. It follows the system default
-/// input and cancels when that input changes instead of silently switching.
+/// The recorder has no network or file output. It binds to the selected input,
+/// or follows the system default when no selection has been saved.
 @MainActor
 final class AIVoiceAudioRecorder {
     var onLevel: ((Float) -> Void)?
@@ -38,7 +40,8 @@ final class AIVoiceAudioRecorder {
     private var engine: AVAudioEngine?
     private var accumulator: AIVoiceAudioAccumulator?
     private var configurationObserver: NSObjectProtocol?
-    private var deviceListener: AudioObjectPropertyListenerBlock?
+    private var deviceListener: (object: AudioObjectID, address: AudioObjectPropertyAddress, block: AudioObjectPropertyListenerBlock)?
+    private var activeInput: (deviceID: AudioDeviceID, followsDefault: Bool)?
     private var generation = UUID()
 
     static func requestMicrophonePermission() async -> Bool {
@@ -50,25 +53,46 @@ final class AIVoiceAudioRecorder {
         }
     }
 
-    func start() throws {
+    func start(inputUID: String = "") throws {
         cancel()
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             throw AIVoiceAudioError.microphonePermission
         }
+        let selectedDevice: AudioInputDevice?
+        if inputUID.isEmpty {
+            selectedDevice = nil
+        } else {
+            guard let device = AudioInputDeviceCatalog.devices().first(where: { $0.uid == inputUID }) else {
+                throw AIVoiceAudioError.selectedInputUnavailable
+            }
+            selectedDevice = device
+        }
+        let unavailableInput: AIVoiceAudioError = selectedDevice == nil ? .unavailableInput : .selectedInputUnavailable
+        guard let deviceID = selectedDevice?.deviceID ?? AudioInputDeviceCatalog.defaultDeviceID(),
+              AudioInputDeviceCatalog.isAlive(deviceID) else { throw unavailableInput }
         let currentGeneration = UUID()
         generation = currentGeneration
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
+        if selectedDevice != nil {
+            var requestedDevice = deviceID
+            guard let audioUnit = input.audioUnit,
+                  AudioUnitSetProperty(audioUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                       &requestedDevice, UInt32(MemoryLayout<AudioDeviceID>.size)) == noErr else {
+                throw unavailableInput
+            }
+        }
+        // After switching devices the output bus can still have the previous
+        // device's sample rate. Configure the tap from the hardware side.
+        let format = input.inputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
               let output = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
                                          channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: format, to: output) else {
-            throw AIVoiceAudioError.unavailableInput
+            throw unavailableInput
         }
-        inputName = Self.defaultInputName() ?? "系统默认麦克风"
         let accumulator = AIVoiceAudioAccumulator(converter: converter, output: output, requiresTimestamps: true)
-        input.installTap(onBus: 0, bufferSize: 1_024, format: format) { [weak self] buffer, time in
+        let installed = JHInstallAudioInputTap(input, 1_024, format) { [weak self] buffer, time in
             // AVAudioTime host time is the mach absolute monotonic clock used
             // by ProcessInfo.systemUptime and the input-event timestamps.
             let capturedAt = time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) : nil
@@ -83,26 +107,26 @@ final class AIVoiceAudioRecorder {
                 }
             }
         }
+        guard installed else { throw unavailableInput }
         self.engine = engine
         self.accumulator = accumulator
+        activeInput = (deviceID, selectedDevice == nil)
+        let inputChanged = inputChangeHandler(for: accumulator)
         do {
+            configurationObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+            ) { _ in inputChanged() }
+            let listener: AudioObjectPropertyListenerBlock = { _, _ in inputChanged() }
+            var address = selectedDevice == nil ? AudioInputDeviceCatalog.defaultInputAddress : Self.deviceAliveAddress
+            let object = selectedDevice?.deviceID ?? AudioObjectID(kAudioObjectSystemObject)
+            guard AudioObjectAddPropertyListenerBlock(object, &address, .main, listener) == noErr else {
+                throw unavailableInput
+            }
+            deviceListener = (object, address, listener)
             engine.prepare()
             try engine.start()
-            configurationObserver = NotificationCenter.default.addObserver(
-                forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.inputDidChange(generation: currentGeneration) }
-            }
-            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
-                Task { @MainActor in self?.inputDidChange(generation: currentGeneration) }
-            }
-            var address = Self.defaultInputAddress
-            if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),
-                                                   &address, .main, listener) == noErr {
-                deviceListener = listener
-            } else {
-                throw AIVoiceAudioError.unavailableInput
-            }
+            guard isCurrentInput() else { throw unavailableInput }
+            inputName = selectedDevice?.name ?? AudioInputDeviceCatalog.name(for: deviceID) ?? "系统默认麦克风"
         } catch {
             cancel()
             throw error
@@ -119,6 +143,10 @@ final class AIVoiceAudioRecorder {
             cancel()
             throw AIVoiceAudioError.untrustedTiming
         }
+        guard isCurrentInput() else {
+            cancel()
+            throw AIVoiceAudioError.inputChanged
+        }
         let result = accumulator.finish(at: cutoff)
         stopEngine()
         return try result.get()
@@ -133,12 +161,12 @@ final class AIVoiceAudioRecorder {
         generation = UUID()
         if let observer = configurationObserver { NotificationCenter.default.removeObserver(observer) }
         configurationObserver = nil
-        if let listener = deviceListener {
-            var address = Self.defaultInputAddress
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject),
-                                                    &address, .main, listener)
+        if let deviceListener {
+            var address = deviceListener.address
+            AudioObjectRemovePropertyListenerBlock(deviceListener.object, &address, .main, deviceListener.block)
         }
         deviceListener = nil
+        activeInput = nil
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -148,29 +176,37 @@ final class AIVoiceAudioRecorder {
         onLevel?(0)
     }
 
-    private func inputDidChange(generation: UUID) {
-        guard self.generation == generation, engine != nil else { return }
-        cancel()
-        onFailure?(AIVoiceAudioError.inputChanged.localizedDescription)
+    func inputChangeHandler(for accumulator: AIVoiceAudioAccumulator) -> @Sendable () -> Void {
+        let currentGeneration = generation
+        return { [weak self] in
+            // A queued L2 release can run before the main actor handles cancellation.
+            accumulator.discard(reason: .inputChanged)
+            Task { @MainActor in
+                guard let self, self.generation == currentGeneration, self.engine != nil else { return }
+                self.cancel()
+                self.onFailure?(AIVoiceAudioError.inputChanged.localizedDescription)
+            }
+        }
     }
 
-    private static var defaultInputAddress: AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+    private static var deviceAliveAddress: AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsAlive,
                                    mScope: kAudioObjectPropertyScopeGlobal,
                                    mElement: kAudioObjectPropertyElementMain)
     }
 
-    private static func defaultInputName() -> String? {
-        var device = AudioDeviceID(0)
+    private func isCurrentInput() -> Bool {
+        guard let activeInput, let engine, engine.isRunning,
+              AudioInputDeviceCatalog.isAlive(activeInput.deviceID) else { return false }
+        if activeInput.followsDefault {
+            // AVAudioEngine may use a different AudioUnit ID for the system default.
+            return AudioInputDeviceCatalog.defaultDeviceID() == activeInput.deviceID
+        }
+        guard let audioUnit = engine.inputNode.audioUnit else { return false }
+        var actualDevice = AudioDeviceID(0)
         var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        var address = defaultInputAddress
-        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
-                                          0, nil, &size, &device) == noErr, device != 0 else { return nil }
-        var name: Unmanaged<CFString>?
-        size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        address.mSelector = kAudioObjectPropertyName
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &name) == noErr else { return nil }
-        return name?.takeUnretainedValue() as String?
+        return AudioUnitGetProperty(audioUnit, kAudioOutputUnitProperty_CurrentDevice,
+                                    kAudioUnitScope_Global, 0, &actualDevice, &size) == noErr && actualDevice == activeInput.deviceID
     }
 }
 
@@ -345,13 +381,10 @@ final class AIVoiceAudioAccumulator: @unchecked Sendable {
         return .success(AIVoiceWAV.recording(samples: samples, sampleRate: Int(output.sampleRate)))
     }
 
-    func discard() {
+    func discard(reason: AIVoiceAudioError = .noAudio) {
         lock.lock()
         defer { lock.unlock() }
-        accepting = false
-        failure = .noAudio
-        blocks.removeAll(keepingCapacity: false)
-        bufferedBytes = 0
+        _ = fail(reason)
     }
 
     private func fail(_ error: AIVoiceAudioError) -> (level: Float?, error: AIVoiceAudioError?) {

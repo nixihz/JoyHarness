@@ -62,6 +62,26 @@ struct AIVoiceAudioTests {
     }
 
     @Test
+    @MainActor
+    func inputChangeRejectsReleaseBeforeMainActorHandlesCancellation() throws {
+        let input = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let output = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
+                                                channels: 1, interleaved: false))
+        let capture = AIVoiceAudioAccumulator(converter: try #require(AVAudioConverter(from: input, to: output)),
+                                               output: output, requiresTimestamps: true)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 8_820))
+        buffer.frameLength = buffer.frameCapacity
+        buffer.floatChannelData?[0].initialize(repeating: 0.25, count: Int(buffer.frameLength))
+        #expect(capture.append(buffer, at: 100).error == nil)
+
+        let recorder = AIVoiceAudioRecorder()
+        let inputChanged = recorder.inputChangeHandler(for: capture)
+        inputChanged()
+        // Finish synchronously, before the cancellation task gets a turn.
+        #expect(throws: AIVoiceAudioError.inputChanged) { try capture.finish(at: 100.2).get() }
+    }
+
+    @Test
     func delayedReleaseDropsLaterAudioBeforeResamplingIncludingFilterTail() throws {
         let input = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
                                                channels: 2, interleaved: false))

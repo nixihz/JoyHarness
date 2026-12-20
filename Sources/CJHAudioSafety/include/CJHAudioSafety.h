@@ -3,6 +3,13 @@
 
 #import <AVFoundation/AVFoundation.h>
 
+/// A device change between reading the hardware format and installing the tap
+/// can cause AVFAudio to raise an Objective-C exception.
+BOOL JHInstallAudioInputTap(AVAudioInputNode *_Nonnull input,
+                            AVAudioFrameCount bufferSize,
+                            AVAudioFormat *_Nonnull format,
+                            AVAudioNodeTapBlock _Nonnull block);
+
 /// Starts an AVAudioPlayerNode and reports AVFAudio's Objective-C exception
 /// as a plain failure instead of an abort. Swift cannot catch an NSException,
 /// so an unguarded `play()` terminates the whole app when the engine rebuilt

@@ -11,6 +11,7 @@ struct AIVoiceSettingsPane: View {
     @State private var notice = ""
     @State private var requestingPermissions = false
     @State private var controllerIssue: String?
+    @State private var inputDevices: [AudioInputDevice] = []
 
     var body: some View {
         Form {
@@ -41,8 +42,24 @@ struct AIVoiceSettingsPane: View {
             }
 
             Section(L10n.text("麦克风与语言", "Microphone & Language")) {
-                LabeledContent(L10n.text("输入", "Input"), value: ControllerAudioSupport.snapshot(for: .generic).defaultInputName ?? L10n.text("无可用输入", "No input available"))
-                Text(L10n.text("使用系统默认麦克风；录音中设备变化会取消。蓝牙 DualSense 只负责按键。", "Uses the system default microphone. Device changes cancel recording. A Bluetooth DualSense supplies buttons only."))
+                let selectedUID = settings.inputDeviceUID
+                let selectionUnavailable = !selectedUID.isEmpty && !inputDevices.contains(where: { $0.uid == selectedUID })
+                Picker(L10n.text("语音输入", "Voice Input"), selection: $settings.inputDeviceUID) {
+                    let defaultName = inputDevices.first(where: \.isDefault)?.name
+                        ?? L10n.text("无可用输入", "No input available")
+                    Text(L10n.text("跟随系统默认（\(defaultName)）", "Follow System Default (\(defaultName))")).tag("")
+                    if selectionUnavailable {
+                        Text(L10n.text("已选麦克风不可用", "Selected Microphone Unavailable")).tag(selectedUID)
+                    }
+                    ForEach(inputDevices) { device in
+                        Text(deviceTitle(device)).tag(device.uid)
+                    }
+                }
+                if selectionUnavailable {
+                    Text(L10n.text("请重新连接麦克风或选择其他输入。", "Reconnect the microphone or choose another input."))
+                        .font(.caption).foregroundStyle(.orange)
+                }
+                Text(L10n.text("固定麦克风不会更改 macOS 默认输入。录音中设备断开或音频配置发生变化时，本次录音会取消。", "Pinning a microphone does not change the macOS default input. Recording cancels if the device disconnects or the audio configuration changes."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button(L10n.text("选择系统麦克风…", "Choose System Microphone…")) {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") { NSWorkspace.shared.open(url) }
@@ -116,10 +133,29 @@ struct AIVoiceSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { controllerIssue = inputIssue() }
+        .onAppear {
+            controllerIssue = inputIssue()
+            refreshInputDevices()
+        }
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
             controllerIssue = inputIssue()
+            refreshInputDevices()
         }
+    }
+
+    private func deviceTitle(_ device: AudioInputDevice) -> String {
+        let transport = ControllerAudioSupport.transportDescription(device.transport)
+        return device.isDefault
+            ? "\(device.name) · \(L10n.text("当前默认", "Default")) · \(transport)"
+            : "\(device.name) · \(transport)"
+    }
+
+    private func refreshInputDevices() {
+        let devices = AudioInputDeviceCatalog.devices().sorted { left, right in
+            if left.isDefault != right.isDefault { return left.isDefault }
+            return left.name.localizedStandardCompare(right.name) == .orderedAscending
+        }
+        if devices != inputDevices { inputDevices = devices }
     }
 
     private var capabilityGroups: [(title: String, ids: Set<String>)] {

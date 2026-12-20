@@ -87,7 +87,7 @@ final class AIVoiceSession: ObservableObject {
                         L10n.text("麦克风权限未开启。请在系统设置中允许 Joy Harness 使用麦克风。", "Allow Joy Harness to use the microphone in System Settings.")])
                 }
                 try Task.checkCancellation()
-                try recorder.start()
+                try recorder.start(inputUID: settings.inputDeviceUID)
                 return recorder.inputName
             },
             finish: { try recorder.finish() },

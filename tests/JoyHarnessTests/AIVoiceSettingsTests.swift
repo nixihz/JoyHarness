@@ -118,6 +118,46 @@ struct AIVoiceSettingsTests {
         #expect(reloaded.disabledCapabilities == ["open_wetype_settings"])
         #expect(reloaded.intentModel == "local-model")
     }
+
+    @Test func legacySettingsFollowSystemInputWithoutResettingVoiceOptions() throws {
+        let fixture = try VoiceSettingsFixture()
+        defer { fixture.cleanup() }
+        fixture.defaults.set(Data("""
+        {
+            "isEnabled": true,
+            "routeID": "hybrid",
+            "intentBaseURL": "https://provider.example/v1",
+            "intentModel": "configured-model",
+            "transcriptionBaseURL": "",
+            "transcriptionModel": "",
+            "localeIdentifier": "en-US",
+            "disabledCapabilities": ["open_wetype_settings"]
+        }
+        """.utf8), forKey: "aiVoice.configuration.v1")
+
+        let reloaded = AIVoiceSettings(defaults: fixture.defaults, credentials: fixture.credentials)
+
+        #expect(reloaded.inputDeviceUID.isEmpty)
+        #expect(reloaded.isEnabled)
+        #expect(reloaded.route == .hybrid)
+        #expect(reloaded.intentBaseURL == "https://provider.example/v1")
+        #expect(reloaded.intentModel == "configured-model")
+        #expect(reloaded.localeIdentifier == "en-US")
+        #expect(reloaded.disabledCapabilities == ["open_wetype_settings"])
+    }
+
+    @Test func selectedInputAndReturnToSystemDefaultSurviveReload() throws {
+        let fixture = try VoiceSettingsFixture()
+        defer { fixture.cleanup() }
+        fixture.settings.inputDeviceUID = "com.example.microphone"
+
+        let reloaded = AIVoiceSettings(defaults: fixture.defaults, credentials: fixture.credentials)
+        #expect(reloaded.inputDeviceUID == "com.example.microphone")
+
+        reloaded.inputDeviceUID = ""
+        let followingSystem = AIVoiceSettings(defaults: fixture.defaults, credentials: fixture.credentials)
+        #expect(followingSystem.inputDeviceUID.isEmpty)
+    }
 }
 
 @MainActor

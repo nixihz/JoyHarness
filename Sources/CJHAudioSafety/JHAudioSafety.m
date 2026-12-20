@@ -4,6 +4,19 @@ static void JHLogAudioException(NSException *exception) {
     NSLog(@"[agent-deck] AVAudio raised %@: %@", exception.name, exception.reason);
 }
 
+BOOL JHInstallAudioInputTap(AVAudioInputNode *input,
+                            AVAudioFrameCount bufferSize,
+                            AVAudioFormat *format,
+                            AVAudioNodeTapBlock block) {
+    @try {
+        [input installTapOnBus:0 bufferSize:bufferSize format:format block:block];
+        return YES;
+    } @catch (NSException *exception) {
+        JHLogAudioException(exception);
+        return NO;
+    }
+}
+
 BOOL JHStartAudioPlayerNode(AVAudioPlayerNode *node) {
     if (node == nil) { return NO; }
     @try {

@@ -62,6 +62,8 @@ final class AIVoiceSettings: ObservableObject {
 
     @Published var isEnabled: Bool { didSet { save() } }
     @Published var routeID: String { didSet { save() } }
+    /// Empty means follow the macOS default input for backwards compatibility.
+    @Published var inputDeviceUID: String { didSet { save() } }
     @Published var intentBaseURL: String { didSet { save() } }
     @Published var intentModel: String { didSet { save() } }
     @Published var transcriptionBaseURL: String { didSet { save() } }
@@ -72,6 +74,7 @@ final class AIVoiceSettings: ObservableObject {
     private struct Stored: Codable {
         var isEnabled = false
         var routeID = "local"
+        var inputDeviceUID: String?
         var intentBaseURL = "http://127.0.0.1:1234/v1"
         var intentModel = ""
         var transcriptionBaseURL = ""
@@ -86,6 +89,7 @@ final class AIVoiceSettings: ObservableObject {
         let stored = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) } ?? Stored()
         isEnabled = stored.isEnabled
         routeID = stored.routeID
+        inputDeviceUID = stored.inputDeviceUID ?? ""
         intentBaseURL = stored.intentBaseURL
         intentModel = stored.intentModel
         transcriptionBaseURL = stored.transcriptionBaseURL
@@ -151,10 +155,11 @@ final class AIVoiceSettings: ObservableObject {
     }
 
     private func save() {
-        let stored = Stored(isEnabled: isEnabled, routeID: routeID, intentBaseURL: intentBaseURL,
-                            intentModel: intentModel, transcriptionBaseURL: transcriptionBaseURL,
-                            transcriptionModel: transcriptionModel, localeIdentifier: localeIdentifier,
-                            disabledCapabilities: disabledCapabilities)
+        let stored = Stored(isEnabled: isEnabled, routeID: routeID,
+                            inputDeviceUID: inputDeviceUID.isEmpty ? nil : inputDeviceUID,
+                            intentBaseURL: intentBaseURL, intentModel: intentModel,
+                            transcriptionBaseURL: transcriptionBaseURL, transcriptionModel: transcriptionModel,
+                            localeIdentifier: localeIdentifier, disabledCapabilities: disabledCapabilities)
         if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Self.key) }
         onChange?()
     }
