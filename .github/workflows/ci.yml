@@ -88,11 +88,9 @@ jobs:
             .build/*-apple-macosx/debug/*.xctest
             .build/*-apple-macosx/debug/*.bundle
             .build/*-apple-macosx/debug/Sparkle.framework
-            .build/out/Products/Debug
-            .build/workspace-state.json
-            .build/checkouts
-            .build/artifacts
-            ~/Library/Caches/org.swift.swiftpm/manifests
+            .build/out/Products/Debug/*.xctest
+            .build/out/Products/Debug/*.bundle
+            .build/out/Products/Debug/Sparkle.framework
 
       - name: Build and run Swift tests
         if: matrix.check == 'test' && steps.tests.outputs.cache-hit != 'true'
