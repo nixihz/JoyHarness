@@ -14,37 +14,147 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  application:
+  scripts:
     strategy:
       fail-fast: false
       matrix:
         runner: [macos-26, macos-26-intel]
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+
+      # Avoid Homebrew startup and source builds on Intel.
+      - &install-tools
+        name: Install prebuilt CI tools
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+            task_arch=arm64
+            shellcheck_arch=aarch64
+            task_sha=d6629cdfda5a490e4290e8cba9641c12fe50c7a821689462fc76a1b83ade4c82
+            shellcheck_sha=c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307
+          else
+            task_arch=amd64
+            shellcheck_arch=x86_64
+            task_sha=c52b69cddb55a495197a70926ec39c115fbeda60c018fafa50f14f931bab7088
+            shellcheck_sha=5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65
+          fi
+          curl -fsSL --retry 3 -o task.tar.gz "https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_${task_arch}.tar.gz"
+          curl -fsSL --retry 3 -o shellcheck.tar.gz "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.${shellcheck_arch}.tar.gz"
+          shasum -a 256 -c <<CHECKSUMS
+          $task_sha  task.tar.gz
+          $shellcheck_sha  shellcheck.tar.gz
+          CHECKSUMS
+          mkdir ci-tools
+          tar -xzf task.tar.gz -C ci-tools task
+          tar -xzf shellcheck.tar.gz -C ci-tools --strip-components 1 shellcheck-v0.12.0/shellcheck
+          echo "${RUNNER_TEMP}/ci-tools" >> "${GITHUB_PATH}"
+
+      - name: Test drivers and scripts, lint, and validate release metadata
+        run: task --parallel test:scripts lint release-check
+
+  application:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+        check: [test, release]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+      - *install-tools
 
-      - name: Install CI tools
-        run: brew install go-task shellcheck
+      # Git tree IDs cover file names, modes and contents, including deletions.
+      - name: Identify Swift build inputs
+        id: inputs
+        run: |
+          inputs=(Package.swift Package.resolved Sources Vendor Taskfile.yml)
+          if [[ "${{ matrix.check }}" == test ]]; then
+            inputs+=(tests/JoyHarnessTests)
+          fi
+          digest=$(git ls-tree HEAD -- "${inputs[@]}" | git hash-object --stdin)
+          echo "key=swift-v1-$ImageOS-$ImageVersion-$RUNNER_ARCH-${{ matrix.check }}-$digest" >> "$GITHUB_OUTPUT"
 
-      - name: Test, lint, and build
-        run: task ci
+      - name: Restore Swift test products
+        if: matrix.check == 'test'
+        uses: actions/cache@v5
+        id: tests
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: |
+            .build/*-apple-macosx/debug/*.xctest
+            .build/*-apple-macosx/debug/*.bundle
+            .build/*-apple-macosx/debug/Sparkle.framework
+            .build/out/Products/Debug/*.xctest
+            .build/out/Products/Debug/*.bundle
+            .build/out/Products/Debug/Sparkle.framework
 
-      - name: Validate release metadata
-        run: task release-check
+      - name: Build and run Swift tests
+        if: matrix.check == 'test' && steps.tests.outputs.cache-hit != 'true'
+        run: task test:swift -- --disable-index-store
+
+      # Even --skip-build loads SwiftPM manifests on a fresh runner.
+      - name: Run cached test bundle with both test libraries
+        if: matrix.check == 'test' && steps.tests.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          bundles=(.build/*-apple-macosx/debug/*.xctest .build/out/Products/Debug/*.xctest)
+          test "${#bundles[@]}" -eq 1
+          log="$RUNNER_TEMP/test-results.log"
+          xcrun xctest "${bundles[0]}" 2>&1 | tee "$log" | awk '!/^(◇|✔) (Test |Suite )/ || /Test run with/'
+          grep -Eq 'Executed [1-9][0-9]* tests?' "$log"
+          grep -Eq 'Test run with [1-9][0-9]* tests?' "$log"
+
+      - name: Restore release executable
+        if: matrix.check == 'release'
+        id: release
+        uses: actions/cache@v5
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: ${{ runner.temp }}/JoyHarness
+
+      - name: Compile release executable
+        if: matrix.check == 'release' && steps.release.outputs.cache-hit != 'true'
+        run: |
+          task build
+          cp .build/release/JoyHarness "$RUNNER_TEMP/JoyHarness"
+
+      - name: Verify release architecture
+        if: matrix.check == 'release'
+        run: lipo "$RUNNER_TEMP/JoyHarness" -verify_arch "$(uname -m)"
 
   firmware:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+
+      - name: Identify firmware build inputs
+        id: inputs
+        run: |
+          digest=$(git ls-tree HEAD -- firmware scripts/build_rp2040_firmware.sh scripts/install_ci_arm_toolchain.sh Taskfile.yml | git hash-object --stdin)
+          echo "key=rp2040-v1-$ImageOS-$ImageVersion-$RUNNER_ARCH-$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Restore RP2040 firmware
+        uses: actions/cache@v5
+        id: firmware
+        with:
+          key: ${{ steps.inputs.outputs.key }}
+          path: firmware/rp2040/build/joy_harness_rp2040.uf2
 
       - name: Install firmware toolchain
+        if: steps.firmware.outputs.cache-hit != 'true'
         run: |
           brew install go-task cmake ninja
           bash scripts/install_ci_arm_toolchain.sh
 
       - name: Build RP2040 firmware
+        if: steps.firmware.outputs.cache-hit != 'true'
         run: task firmware
+
+      - name: Check firmware output
+        run: test -s firmware/rp2040/build/joy_harness_rp2040.uf2

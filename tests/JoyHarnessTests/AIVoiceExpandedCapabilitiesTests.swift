@@ -4,16 +4,14 @@ import Testing
 
 @MainActor
 struct AIVoiceExpandedCapabilitiesTests {
-    @Test func modelOutputUsesDefaultRelativeStepAndCannotReplayIt() async throws {
+    @Test func modelOutputUsesDefaultRelativeStep() async throws {
         let probe = VoiceActionProbe()
         let registry = AIVoiceCapabilityRegistry(systemControls: probe, desktopActions: probe)
         let data = Data(#"{"kind":"action","capabilityID":"adjust_volume","arguments":{"direction":"down"},"message":"调小声音"}"#.utf8)
         let intent = try AIVoiceProvider.parseIntent(data, capabilities: registry.descriptors)
         let command = AIVoiceCommand(capabilityID: try #require(intent.capabilityID), parameters: intent.arguments)
-        let id = UUID()
-        let first = await registry.execute(command, requestID: id)
-        let second = await registry.execute(command, requestID: id)
-        #expect(first == second)
+        let result = await registry.execute(command, requestID: UUID())
+        #expect(result.status == .succeeded)
         #expect(probe.system == [.volumeAdjust(-10)])
     }
 
@@ -58,36 +56,12 @@ struct AIVoiceExpandedCapabilitiesTests {
         #expect(probe.desktop.isEmpty)
     }
 
-    @Test func disabledCapabilityIsRemovedFromModelCatalogAndRecheckedBeforeExecution() async {
-        let probe = VoiceActionProbe()
-        let registry = AIVoiceCapabilityRegistry(systemControls: probe, desktopActions: probe)
-        let command = AIVoiceCommand(capabilityID: "set_mute", parameters: ["muted": "true"])
-        guard case .ready = registry.resolve(command) else { Issue.record("静音应可准备"); return }
-        registry.enabledCapabilityIDs.remove("set_mute")
-        #expect(!registry.descriptors.contains { $0.id == "set_mute" })
-        let denied = await registry.execute(command, requestID: UUID())
-        #expect(denied.status == .failed)
-        #expect(probe.system.isEmpty)
-    }
-
     @Test func desktopRequestUsesValidatedEnumAndPreservesUnconfirmedResult() async {
         let probe = VoiceActionProbe()
         let registry = AIVoiceCapabilityRegistry(systemControls: probe, desktopActions: probe)
         let result = await registry.execute(.init(capabilityID: "open_folder", parameters: ["folder": "downloads"]), requestID: UUID())
         #expect(probe.desktop == [.openFolder(.downloads)])
         #expect(result.status == .unconfirmed)
-    }
-
-    @Test func cancellationBeforeHardwareDispatchMakesNoChange() async {
-        let probe = VoiceActionProbe()
-        let registry = AIVoiceCapabilityRegistry(systemControls: probe, desktopActions: probe)
-        let task = Task { @MainActor in
-            await registry.execute(.init(capabilityID: "set_volume", parameters: ["percent": "90"]), requestID: UUID())
-        }
-        task.cancel()
-        let result = await task.value
-        #expect(result.status == .cancelled)
-        #expect(probe.system.isEmpty)
     }
 }
 

@@ -43,8 +43,10 @@ struct DashboardPresentationTests {
     }
 
     @Test func staleAndUnavailableAreUnknown() throws {
+        let missing = try status(["haptics": true, "accessibility": false, "input_monitoring": false, "rp2040": false])
         for freshness in [StatusFreshness.stale, .unavailable] {
-            let p = DashboardPresentation(status: try status(["haptics": true]), freshness: freshness)
+            let p = DashboardPresentation(status: missing, freshness: freshness)
+            #expect(p.notices == [.stale])
             #expect(p.connected == nil)
             #expect(!p.canTestHaptics)
             #expect(p.mappingPaused)
@@ -64,7 +66,9 @@ struct DashboardPresentationTests {
     }
 
     @Test func nativeModePausesMappingsButAllowsHardwareTest() throws {
-        let p = DashboardPresentation(status: try status(["operation_mode": "native", "haptics": true]), freshness: .fresh)
+        let native = try status(["operation_mode": "native", "haptics": true, "accessibility": false, "rp2040": false])
+        let p = DashboardPresentation(status: native, freshness: .fresh)
+        #expect(p.notices == [.nativeMode])
         #expect(p.mappingPaused)
         #expect(p.canTestHaptics)
     }
@@ -125,6 +129,10 @@ struct DashboardPresentationTests {
         for family in [ControllerFamily.joyConLeft, .joyConRight] {
             let vertical = ControllerInputHighlightModel.layout(for: family, orientation: .vertical)
             let horizontal = ControllerInputHighlightModel.layout(for: family, orientation: .horizontal)
+            for input in [ControllerInput.leftShoulder, .rightShoulder] {
+                #expect(vertical[input] != nil)
+                #expect(horizontal[input] != nil)
+            }
             for input in [ControllerInput.buttonA, .buttonB, .buttonX, .buttonY, .leftThumbstickButton, .menu, .options] {
                 let v = try #require(vertical[input])
                 let h = try #require(horizontal[input])
@@ -134,6 +142,14 @@ struct DashboardPresentationTests {
             }
         }
         let pair = ControllerInputHighlightModel.layout(for: .joyConPair)
+        for input in [
+            ControllerInput.buttonA, .buttonB, .buttonX, .buttonY,
+            .dpadUp, .dpadLeft, .dpadDown, .dpadRight,
+            .leftShoulder, .rightShoulder, .leftTrigger, .rightTrigger,
+            .leftThumbstickButton, .rightThumbstickButton, .menu, .options, .home,
+        ] {
+            #expect(pair[input] != nil)
+        }
         #expect(try #require(pair[.dpadLeft]).center.x < 0.5)
         #expect(try #require(pair[.buttonB]).center.x > 0.5)
         // Nintendo B is the bottom face button; A is to its right.
@@ -148,21 +164,6 @@ struct DashboardPresentationTests {
             #expect(events.allSatisfy { $0.0 >= 0 && $0.3 > 0 && $0.0 + $0.3 < 1 })
             #expect(!engine.testFeedback(state))
         }
-    }
-
-    @Test func outdatedStatusShowsOnlyTheRefreshNotice() throws {
-        let missing = try status(["accessibility": false, "input_monitoring": false, "rp2040": false])
-        for freshness in [StatusFreshness.stale, .unavailable] {
-            #expect(DashboardPresentation(status: missing, freshness: freshness).notices == [.stale])
-        }
-    }
-
-    @Test func nativeModeReplacesMappingPrerequisiteNotices() throws {
-        let p = DashboardPresentation(
-            status: try status(["operation_mode": "native", "accessibility": false, "rp2040": false]),
-            freshness: .fresh
-        )
-        #expect(p.notices == [.nativeMode])
     }
 
     @Test func noticesListEachMissingPrerequisiteButNotUnknownOnes() throws {
@@ -204,6 +205,8 @@ struct DashboardPresentationTests {
             ConnectedControllerDescriptor(id: "c", name: "", family: .xiaomiRemote, source: .xiaomiRemote),
         ]
         let combined = "Xbox Wireless Controller + Xiaomi Remote"
+        #expect(DashboardPresentation.headerTitle(devices: devices, displayedID: "a", fallback: combined)
+            == "Xbox Wireless Controller 1")
         #expect(DashboardPresentation.headerTitle(devices: devices, displayedID: "b", fallback: combined)
             == "Xbox Wireless Controller 2")
         #expect(DashboardPresentation.headerTitle(devices: devices, displayedID: "c", fallback: combined)

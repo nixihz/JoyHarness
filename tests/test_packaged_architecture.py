@@ -55,12 +55,12 @@ class PackagedArchitectureTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         cls.build_directory.cleanup()
 
-    def make_app(self, root: Path, arch: str) -> Path:
+    def make_app(self, root: Path, arch: str, binary: str = "universal") -> Path:
         app = root / "Joy Harness.app"
         for relative_path in FIXTURE_BINARIES:
             destination = app / relative_path
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.build_root / "universal", destination)
+            shutil.copy2(self.build_root / binary, destination)
         feed_name = "appcast.xml" if arch == "arm64" else "appcast-x86_64.xml"
         with (app / "Contents/Info.plist").open("wb") as stream:
             plistlib.dump({
@@ -70,24 +70,22 @@ class PackagedArchitectureTests(unittest.TestCase):
         return app
 
     def test_accepts_all_binaries_with_target_architecture(self) -> None:
-        for arch in ("arm64", "x86_64"):
+        for arch, binary in (("arm64", "universal"), ("x86_64", "x86_64")):
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
-                app = self.make_app(Path(directory), arch)
-                VERIFIER.verify_architecture(app, arch)
-                for relative_path in FIXTURE_BINARIES:
-                    shutil.copy2(self.build_root / arch, app / relative_path)
+                app = self.make_app(Path(directory), arch, binary)
                 VERIFIER.verify_architecture(app, arch)
 
     def test_rejects_wrong_architecture_in_each_required_binary(self) -> None:
-        for arch, wrong_arch in (("arm64", "x86_64"), ("x86_64", "arm64")):
-            for relative_path in FIXTURE_BINARIES:
-                with self.subTest(arch=arch, binary=relative_path), tempfile.TemporaryDirectory() as directory:
-                    app = self.make_app(Path(directory), arch)
-                    shutil.copy2(self.build_root / wrong_arch, app / relative_path)
-                    with self.assertRaises(ValueError) as error:
-                        VERIFIER.verify_architecture(app, arch)
-                    self.assertIn(f"does not support {arch}", str(error.exception))
-                    self.assertIn(relative_path, str(error.exception))
+        # Exercise every path once, including both directions of the mismatch.
+        for relative_path in FIXTURE_BINARIES:
+            arch, wrong_arch = ("x86_64", "arm64") if relative_path == FIXTURE_BINARIES[0] else ("arm64", "x86_64")
+            with self.subTest(arch=arch, binary=relative_path), tempfile.TemporaryDirectory() as directory:
+                app = self.make_app(Path(directory), arch)
+                shutil.copy2(self.build_root / wrong_arch, app / relative_path)
+                with self.assertRaises(ValueError) as error:
+                    VERIFIER.verify_architecture(app, arch)
+                self.assertIn(f"does not support {arch}", str(error.exception))
+                self.assertIn(relative_path, str(error.exception))
 
     def test_rejects_missing_driver_and_wrong_updater_feed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

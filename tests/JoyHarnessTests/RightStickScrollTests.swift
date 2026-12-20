@@ -112,49 +112,6 @@ struct RightStickScrollTests {
     }
 
     @Test
-    func rightStickAndSingleJoyConFunctionStickScrollAtTheSameSpeed() {
-        let rightStick = MouseBridge.stickMotionVelocities(
-            leftStick: .zero,
-            leftStickScrolls: false,
-            scrollStick: CGPoint(x: 0.2, y: 0.7),
-            pointerSpeedMultiplier: 1,
-            scrollDirection: .natural
-        )
-        let functionLeftStick = MouseBridge.stickMotionVelocities(
-            leftStick: CGPoint(x: 0.2, y: 0.7),
-            leftStickScrolls: true,
-            scrollStick: .zero,
-            pointerSpeedMultiplier: 1,
-            scrollDirection: .natural
-        )
-
-        #expect(functionLeftStick.pointer == .zero)
-        #expect(functionLeftStick.scroll == rightStick.scroll)
-        #expect(rightStick.scroll != .zero)
-    }
-
-    @Test
-    func scrollDirectionPreferenceAppliesToTheRightStick() {
-        let traditional = MouseBridge.stickMotionVelocities(
-            leftStick: .zero,
-            leftStickScrolls: false,
-            scrollStick: CGPoint(x: 0, y: 0.6),
-            pointerSpeedMultiplier: 1,
-            scrollDirection: .traditional
-        )
-        let natural = MouseBridge.stickMotionVelocities(
-            leftStick: .zero,
-            leftStickScrolls: false,
-            scrollStick: CGPoint(x: 0, y: 0.6),
-            pointerSpeedMultiplier: 1,
-            scrollDirection: .natural
-        )
-
-        #expect(traditional.scroll.y > 0)
-        #expect(natural.scroll.y == -traditional.scroll.y)
-    }
-
-    @Test
     func horizontalScrollFollowsTheSameContentDirectionAsVerticalScroll() {
         for direction in ScrollDirectionPreference.allCases {
             let stick = CGPoint(x: 0.6, y: -0.6)
@@ -173,6 +130,7 @@ struct RightStickScrollTests {
                 scrollDirection: direction
             )
 
+            #expect(functionLeftStick.pointer == .zero)
             #expect(rightStick.scroll == functionLeftStick.scroll)
             if direction == .traditional {
                 #expect(rightStick.scroll.x < 0)

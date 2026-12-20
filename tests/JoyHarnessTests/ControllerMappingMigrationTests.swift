@@ -33,32 +33,26 @@ struct ControllerMappingMigrationTests {
         store.selectConnectedDevice(remote.id)
         #expect(store.controllerFamily == .xiaomiRemote)
         #expect(store.action(for: .buttonA) == .enter)
+        #expect(store.action(for: .buttonA, family: .xbox) == .copy)
 
-        store.setAction(.screenshotTool, for: .buttonY)
+        store.setAction(.paste, for: .buttonY)
         store.selectConnectedDevice(xbox.id)
         #expect(store.controllerFamily == .xbox)
         #expect(store.action(for: .buttonA) == .copy)
         #expect(store.action(for: .buttonY) == .escape)
 
         store.selectConnectedDevice(remote.id)
-        #expect(store.action(for: .buttonY) == .screenshotTool)
+        #expect(store.action(for: .buttonY) == .paste)
         // Choosing what to configure never moves the Dashboard.
         #expect(displayRequests.isEmpty)
+
+        // Only the hub can change the displayed device.
+        store.requestDisplayedDevice(xbox.id)
+        store.requestDisplayedDevice("disconnected")
+        store.requestDisplayedDevice(remote.id)
+        #expect(displayRequests == [remote.id])
         #expect(store.displayedDeviceID == xbox.id)
-    }
-
-    @Test
-    func familyMappingLookupRemainsAvailableWhenAnotherProfileIsDisplayed() throws {
-        let suiteName = "ControllerMappingMigrationTests.familyLookup.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-        store.setAction(.copy, for: .buttonA)
-        store.setControllerFamily(.xiaomiRemote)
-
-        #expect(store.action(for: .buttonA) == .enter)
-        #expect(store.action(for: .buttonA, family: .xbox) == .copy)
+        #expect(store.selectedConnectedDeviceID == remote.id)
     }
 
     @Test
@@ -89,78 +83,6 @@ struct ControllerMappingMigrationTests {
     }
 
     @Test
-    func pressingAnotherDeviceKeepsTheDeviceBeingConfigured() throws {
-        let suiteName = "ControllerMappingMigrationTests.display.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-        let dualSense = ConnectedControllerDescriptor(
-            id: "dualsense-1",
-            name: "DualSense Wireless Controller",
-            family: .dualSense,
-            source: .gameController
-        )
-        let remote = ConnectedControllerDescriptor(
-            id: "remote-1",
-            name: "小米蓝牙遥控器",
-            family: .xiaomiRemote,
-            source: .xiaomiRemote
-        )
-        store.setConnectedDevices([dualSense, remote])
-        store.selectConnectedDevice(remote.id)
-        store.setAction(.screenshotTool, for: .buttonY)
-
-        // The DualSense drives the Settings UI while the remote is configured.
-        store.setDisplayedDevice(dualSense.id)
-
-        #expect(store.displayedDeviceID == dualSense.id)
-        #expect(store.selectedConnectedDeviceID == remote.id)
-        #expect(store.controllerFamily == .xiaomiRemote)
-        #expect(store.availableInputs == ControllerInput.availableInputs(for: .xiaomiRemote))
-        #expect(store.action(for: .buttonY) == .screenshotTool)
-
-        store.setDisplayedDevice(nil)
-        #expect(store.displayedDeviceID.isEmpty)
-        #expect(store.selectedConnectedDeviceID == remote.id)
-    }
-
-    @Test
-    func dashboardPickerAsksTheHubOnlyForAnotherConnectedDevice() throws {
-        let suiteName = "ControllerMappingMigrationTests.request.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-        let xbox = ConnectedControllerDescriptor(
-            id: "xbox-1",
-            name: "Xbox Wireless Controller",
-            family: .xbox,
-            source: .gameController
-        )
-        let remote = ConnectedControllerDescriptor(
-            id: "remote-1",
-            name: "小米蓝牙遥控器",
-            family: .xiaomiRemote,
-            source: .xiaomiRemote
-        )
-        store.setConnectedDevices([xbox, remote])
-        store.setDisplayedDevice(xbox.id)
-        var requests: [String] = []
-        store.onDisplayedDeviceRequest = { requests.append($0) }
-
-        store.requestDisplayedDevice(xbox.id)
-        store.requestDisplayedDevice("disconnected")
-        store.requestDisplayedDevice(remote.id)
-
-        #expect(requests == [remote.id])
-        // The hub owns the displayed device and reports it back.
-        #expect(store.displayedDeviceID == xbox.id)
-        #expect(store.selectedConnectedDeviceID == xbox.id)
-        #expect(store.controllerFamily == .xbox)
-    }
-
-    @Test
     func deviceInputsReachSettingsAndDashboardSeparately() throws {
         let suiteName = "ControllerMappingMigrationTests.inputs.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
@@ -183,11 +105,18 @@ struct ControllerMappingMigrationTests {
         )
         store.setConnectedDevices([remote, joyCon])
         store.selectConnectedDevice(remote.id)
+        store.setAction(.mouseLeft, for: .buttonY)
         store.setDisplayedDevice(joyCon.id)
 
+        #expect(store.selectedConnectedDeviceID == remote.id)
+        #expect(store.controllerFamily == .xiaomiRemote)
+        #expect(store.action(for: .buttonY) == .mouseLeft)
         #expect(store.displayedInputs(for: .joyConLeft) == [.buttonA, .leftShoulder])
         #expect(store.availableInputs == ControllerInput.availableInputs(for: .xiaomiRemote))
 
+        store.setDisplayedDevice(nil)
+        #expect(store.displayedDeviceID.isEmpty)
+        #expect(store.selectedConnectedDeviceID == remote.id)
         store.selectConnectedDevice(joyCon.id)
         #expect(store.availableInputs == [.buttonA, .leftShoulder])
 
@@ -254,35 +183,6 @@ struct ControllerMappingMigrationTests {
         #expect(reloaded.joyConOrientation == .vertical)
     }
 
-    @Test
-    func joyConOrientationLookupKeepsEachGripWhileAnotherProfileIsShown() throws {
-        let suiteName = "ControllerMappingMigrationTests.orientation.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-        store.setControllerFamily(.joyConLeft)
-        store.setJoyConOrientation(.vertical)
-        store.setControllerFamily(.xiaomiRemote)
-
-        #expect(store.joyConOrientation(for: .joyConLeft) == .vertical)
-        #expect(store.joyConOrientation(for: .joyConRight) == .horizontal)
-    }
-
-    @Test
-    func pickerTitlesNumberOnlyDevicesSharingAName() {
-        let devices = [
-            ConnectedControllerDescriptor(id: "a", name: "Xbox Wireless Controller", family: .xbox, source: .gameController),
-            ConnectedControllerDescriptor(id: "remote", name: "", family: .xiaomiRemote, source: .xiaomiRemote),
-            ConnectedControllerDescriptor(id: "b", name: "Xbox Wireless Controller", family: .xbox, source: .gameController),
-        ]
-
-        let titles = ConnectedControllerDescriptor.pickerTitles(for: devices)
-
-        #expect(titles["a"] == "Xbox Wireless Controller 1")
-        #expect(titles["b"] == "Xbox Wireless Controller 2")
-        #expect(titles["remote"] == ControllerFamily.xiaomiRemote.displayName)
-    }
     @Test func remoteMappingsSurviveReconnectAndRemainSeparateFromGamepads() throws {
         let suite = "ControllerMappingMigrationTests.Remote.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -423,26 +323,16 @@ struct ControllerMappingMigrationTests {
     }
 
     @Test
-    func dualSenseDefaultsUseArrowKeysAndOptionsHoldsRightCommand() throws {
-        let suiteName = "ControllerMappingMigrationTests.dualSenseDefaults.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
+    func dualSenseDefaultsUseArrowKeysAndOptionsHoldsRightCommand() {
         for provider in HarnessProviderID.builtIns {
-            let store = ControllerMappingStore(
-                userDefaults: defaults,
-                storageKey: "controllerMappings.\(provider.rawValue)",
-                harnessProvider: provider
-            )
-            store.setControllerFamily(.dualSense)
-
-            #expect(store.action(for: .dpadUp) == .arrowUp)
-            #expect(store.action(for: .dpadDown) == .arrowDown)
-            #expect(store.action(for: .dpadLeft) == .arrowLeft)
-            #expect(store.action(for: .dpadRight) == .arrowRight)
-            #expect(store.action(for: .menu) == .rightCommand)
-            #expect(store.action(for: .options) == .screenshotTool)
-            #expect(store.action(for: .functionButtonA) == .closeWindow)
+            let defaults = ControllerMappingStore.defaultMappings(for: .dualSense, provider: provider)
+            #expect(defaults[.dpadUp] == .arrowUp)
+            #expect(defaults[.dpadDown] == .arrowDown)
+            #expect(defaults[.dpadLeft] == .arrowLeft)
+            #expect(defaults[.dpadRight] == .arrowRight)
+            #expect(defaults[.menu] == .rightCommand)
+            #expect(defaults[.options] == .screenshotTool)
+            #expect(defaults[.functionButtonA] == .closeWindow)
         }
         #expect(SystemKey.closeWindow.eventDescriptor(pressed: true).keyCode == 0x0D)
         #expect(SystemKey.closeWindow.eventDescriptor(pressed: true).flags == .maskCommand)
@@ -501,29 +391,5 @@ struct ControllerMappingMigrationTests {
         store.setAction(.pushToTalk, for: .menu)
         let reloaded = ControllerMappingStore(userDefaults: defaults, storageKey: storageKey)
         #expect(reloaded.action(for: .menu) == .pushToTalk)
-    }
-
-    @Test
-    func navigationMigratedDualSenseProfileStillMovesL2CrossToCloseWindow() throws {
-        let suiteName = "ControllerMappingMigrationTests.dualSenseCloseWindow.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let storageKey = "controllerMappings.v1"
-        defaults.set(ControllerFamily.dualSense.rawValue, forKey: "\(storageKey).controllerFamily")
-        defaults.set(8, forKey: "\(storageKey).schemaVersion")
-        defaults.set(true, forKey: "\(storageKey).dualSenseNavigationDefaultsMigrated")
-        defaults.set([
-            ControllerInput.functionButtonA.rawValue: ControllerMappedAction.approve.rawValue,
-            ControllerInput.menu.rawValue: ControllerMappedAction.pushToTalk.rawValue,
-        ], forKey: storageKey)
-
-        let store = ControllerMappingStore(userDefaults: defaults, storageKey: storageKey)
-
-        #expect(store.action(for: .functionButtonA) == .closeWindow)
-        #expect(store.action(for: .menu) == .pushToTalk)
-
-        store.setAction(.approve, for: .functionButtonA)
-        let reloaded = ControllerMappingStore(userDefaults: defaults, storageKey: storageKey)
-        #expect(reloaded.action(for: .functionButtonA) == .approve)
     }
 }

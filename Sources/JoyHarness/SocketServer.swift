@@ -118,6 +118,16 @@ final class SocketServer {
     private func acceptOne() {
         let client = accept(fd, nil, nil)
         guard client >= 0 else { return }
+        // stop() can shut down a registered client before its worker starts.
+        // Darwin rejects SO_NOSIGPIPE after shutdown, leaving error writes unsafe.
+        var noSignal = Int32(1)
+        guard setsockopt(
+            client, SOL_SOCKET, SO_NOSIGPIPE, &noSignal,
+            socklen_t(MemoryLayout.size(ofValue: noSignal))
+        ) == 0 else {
+            close(client)
+            return
+        }
         lifecycleLock.lock()
         guard isRunning else {
             lifecycleLock.unlock()
@@ -137,15 +147,6 @@ final class SocketServer {
     }
 
     private func handle(client: Int32, generation: UInt64) {
-        var noSignal = Int32(1)
-        setsockopt(
-            client,
-            SOL_SOCKET,
-            SO_NOSIGPIPE,
-            &noSignal,
-            socklen_t(MemoryLayout.size(ofValue: noSignal))
-        )
-
         switch readRequestLine(client: client) {
         case let .success(data):
             switch decodeCommand(data) {

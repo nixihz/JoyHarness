@@ -79,9 +79,11 @@ protocol AIVoiceEverydayEnvironment {
 @MainActor
 final class AIVoiceMacEverydayActions: AIVoiceEverydayActing {
     private let environment: any AIVoiceEverydayEnvironment
+    private let verificationTimeout: Duration
 
-    init(environment: (any AIVoiceEverydayEnvironment)? = nil) {
+    init(environment: (any AIVoiceEverydayEnvironment)? = nil, verificationTimeout: Duration = .seconds(4)) {
         self.environment = environment ?? AIVoiceMacEverydayEnvironment()
+        self.verificationTimeout = verificationTimeout
     }
 
     func execute(_ action: AIVoiceEverydayAction, target: AIVoiceForegroundApplication?) async -> AIVoiceExecutionResult {
@@ -141,10 +143,11 @@ final class AIVoiceMacEverydayActions: AIVoiceEverydayActing {
     }
 
     private func waitForState(_ check: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(4)
+        let deadline = ContinuousClock.now + verificationTimeout
         repeat {
             if Task.isCancelled { return false }
             if check() { return true }
+            guard ContinuousClock.now < deadline else { break }
             do {
                 try await Task.sleep(for: .milliseconds(120))
             } catch {

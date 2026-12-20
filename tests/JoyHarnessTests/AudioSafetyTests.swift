@@ -18,6 +18,7 @@ struct AudioSafetyTests {
         let player = AVAudioPlayerNode()
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: format)
+        try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 480)
         engine.prepare()
         try engine.start()
 

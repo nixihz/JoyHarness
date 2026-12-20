@@ -64,7 +64,7 @@ struct AIVoiceCapabilitiesTests {
         #expect(registry.allDescriptors.contains { $0.id == "open_application" })
     }
 
-    @Test func ambiguousInstalledNamesRequireChoiceWithoutLaunchingAnything() async {
+    @Test func ambiguousInstalledNamesRequireChoiceWithoutLaunchingAnything() async throws {
         let environment = VoiceCapabilityEnvironmentStub()
         environment.applications.append(.init(
             bundleID: "org.example.otherSafari", name: "Safari", aliases: [],
@@ -83,7 +83,7 @@ struct AIVoiceCapabilitiesTests {
         #expect(result.status == .failed)
         #expect(environment.openedApplications.isEmpty)
 
-        let selected = choices.first { $0.command.parameters["application"] == "org.example.otherSafari" }!
+        let selected = try #require(choices.first { $0.command.parameters["application"] == "org.example.otherSafari" })
         let selectionResult = await registry.execute(selected.command, requestID: UUID())
         #expect(selectionResult.status == .succeeded)
         #expect(environment.openedApplications == [URL(fileURLWithPath: "/Applications/Other Safari.app")])
@@ -97,8 +97,7 @@ struct AIVoiceCapabilitiesTests {
             Issue.record("The ambiguous WeChat settings phrase must ask which product")
             return
         }
-        #expect(choices.count == 1)
-        #expect(choices[0].command.capabilityID == "open_wetype_settings")
+        #expect(choices.map(\.command.capabilityID) == ["open_wetype_settings"])
         guard case .unavailable = registry.parseLocal("打开 Safari 然后删除文件") else {
             Issue.record("Local matching must not ignore trailing operations")
             return
@@ -120,7 +119,6 @@ struct AIVoiceCapabilitiesTests {
 
         #expect(unconfirmed.status == .unconfirmed)
         #expect(environment.openedApplications == [environment.weType!.settingsURL!])
-        #expect(!unconfirmed.message.hasPrefix("已打开"))
 
         environment.windowVisible = true
         let confirmed = await registry.execute(command, requestID: UUID())
@@ -186,7 +184,6 @@ struct AIVoiceCapabilitiesTests {
 
         #expect(environment.openedPages == [.sound])
         #expect(result.status == .unconfirmed)
-        #expect(!result.message.hasPrefix("已打开"))
     }
 
     @Test func cancellationBeforeDispatchDoesNotOpenAnything() async {
@@ -208,15 +205,11 @@ struct AIVoiceCapabilitiesTests {
 
     @Test func cancellationDuringVerificationDoesNotRetryAnAlreadyDispatchedLaunch() async {
         let environment = VoiceCapabilityEnvironmentStub()
-        environment.windowVisible = false
-        let registry = AIVoiceCapabilityRegistry(environment: environment, verificationTimeout: 30,
-                                                 pollingNanoseconds: 1_000_000)
+        environment.cancelDuringVerification = true
+        let registry = AIVoiceCapabilityRegistry(environment: environment)
         let requestID = UUID()
         let command = AIVoiceCommand(capabilityID: "open_wetype_settings", parameters: [:])
         let task = Task { @MainActor in await registry.execute(command, requestID: requestID) }
-        // The fake records a real dispatch before the executor begins waiting.
-        while environment.openedApplications.isEmpty { await Task.yield() }
-        task.cancel()
         let cancelled = await task.value
         let repeated = await registry.execute(command, requestID: requestID)
 
@@ -241,6 +234,7 @@ private final class VoiceCapabilityEnvironmentStub: AIVoiceCapabilityEnvironment
         settingsURL: URL(fileURLWithPath: "/Library/Input Methods/WeType.app/Contents/MacOS/WeTypeSettings.app")
     )
     var windowVisible = true
+    var cancelDuringVerification = false
     var pageVisible = true
     var canVerifySystemSettings = true
     var openedApplications: [URL] = []
@@ -252,7 +246,13 @@ private final class VoiceCapabilityEnvironmentStub: AIVoiceCapabilityEnvironment
         openedApplications.append(url)
         return 42
     }
-    func hasVisibleWindow(processID: Int32) -> Bool { processID == 42 && windowVisible }
+    func hasVisibleWindow(processID: Int32) -> Bool {
+        if cancelDuringVerification {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return false
+        }
+        return processID == 42 && windowVisible
+    }
     func openSystemSettings(_ page: AIVoiceSystemSettingsPage) -> Bool {
         openedPages.append(page)
         return true

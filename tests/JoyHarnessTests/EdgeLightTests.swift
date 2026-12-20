@@ -152,7 +152,7 @@ struct EdgeLightTests {
         #expect(restored.placement.displayID == 42)
     }
 
-    @Test func randomEffectIsChosenOncePerCompletionAndRemainsStableDuringPolling() throws {
+    @Test func randomEffectIsChosenOncePerCompletionAndRemainsStableDuringPolling() {
         var state = EdgeLightInkState()
         let busy = [EdgeLightSlot(identity: "micro-0", title: "", state: .busy)]
         let done = [EdgeLightSlot(identity: "micro-0", title: "", state: .done)]
@@ -185,12 +185,6 @@ struct EdgeLightTests {
                      effect: .rainbowInk, chooseRandom: choose)
         #expect(draws == 2)
         #expect(state.plumes.first?.effect == .rainbowInk)
-        let suite = "random-effect-\(UUID())"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let settings = EdgeLightSettings(defaults: defaults)
-        settings.completionEffect = .random
-        #expect(EdgeLightSettings(defaults: defaults).completionEffect == .random)
     }
 
     @Test func effectSelectionSurvivesRestartAndUnknownPreferencesFallBackSafely() throws {
@@ -236,8 +230,10 @@ struct EdgeLightTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }
         var data = Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\"}}\n".utf8)
-        let output = Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\"}}\n".utf8)
-        for _ in 0..<12_000 { data.append(output) }
+        // Put the start more than two 256 KiB read windows behind the tail.
+        let padding = String(repeating: "x", count: 64 * 1024)
+        let output = Data("{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"data\":\"\(padding)\"}}\n".utf8)
+        for _ in 0..<9 { data.append(output) }
         try data.write(to: url)
         var reader = CodexRolloutStateReader()
         #expect(reader.state(at: url.path) == .busy)

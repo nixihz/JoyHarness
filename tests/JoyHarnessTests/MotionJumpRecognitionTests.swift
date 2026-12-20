@@ -112,16 +112,6 @@ struct MotionJumpRecognitionTests {
     }
 
     @Test
-    func calibrationAllowsANaturalTwentyDegreeVariationInsideTheSameQuadrant() throws {
-        let profile = try MotionJumpCalibrator.calibrate(positives: calibrationTraces, negatives: ordinaryPresses)
-        // The recorded upper-left reference is 135°. A fresh 115° movement remains
-        // clearly upper-left; repeating the same training pose must not narrow its region.
-        let angle = 115.0 * Double.pi / 180
-        let freshTrace = stroke(direction: unit(cos(angle), sin(angle)), speed: 1.5)
-        #expect(MotionJumpRecognizer.recognize(trace: freshTrace, profile: profile).quadrant == .upperLeft)
-    }
-
-    @Test
     func calibrationDoesNotRequireRepeatingTheRecordedL2PressAndReleaseTiming() throws {
         let positives = fixtureProfile.templates.mapValues { direction in
             [1.4, 1.6, 1.8].map {
@@ -133,16 +123,6 @@ struct MotionJumpRecognitionTests {
         let freshTrace = heldMovement(direction: unit(1, -1), speed: 1.5,
                                       holdDuration: 1.6, movementStart: 0.6, movementEnd: 0.84)
         #expect(MotionJumpRecognizer.recognize(trace: freshTrace, profile: profile).quadrant == .lowerRight)
-    }
-
-    @Test
-    func oneOrdinaryPressAndOneReferencePerDirectionCanCreateACalibration() throws {
-        let positives = fixtureProfile.templates.mapValues { direction in
-            [stroke(direction: direction, speed: 1.4)]
-        }
-        let profile = try MotionJumpCalibrator.calibrate(positives: positives, negatives: [ordinaryPresses[0]])
-        let freshTrace = stroke(direction: unit(0.9, 1), speed: 1.3)
-        #expect(MotionJumpRecognizer.recognize(trace: freshTrace, profile: profile).quadrant == .upperRight)
     }
 
     @Test

@@ -15,23 +15,26 @@ spec.loader.exec_module(planner)
 
 
 class ReleasePlanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.directory.cleanup)
+        cls.previous_cwd = Path.cwd()
+        cls.addClassCleanup(os.chdir, cls.previous_cwd)
+        os.chdir(cls.directory.name)
+        cls.git("init", "-q")
+        version_file = Path("Sources/JoyHarness/Resources/VERSION")
+        version_file.parent.mkdir(parents=True)
+        version_file.write_text("1.2.3\n")
+        cls.git("add", ".")
+        cls.git("commit", "-qm", "original release")
+        cls.tag_sha = cls.git("rev-parse", "HEAD")
+        cls.git("tag", "v1.2.3")
+        version_file.write_text("1.2.4\n")
+        cls.git("commit", "-qam", "later application changes")
+        cls.main_sha = cls.git("rev-parse", "HEAD")
+
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.previous_cwd = Path.cwd()
-        self.addCleanup(os.chdir, self.previous_cwd)
-        os.chdir(self.directory.name)
-        self.git("init", "-q")
-        self.version_file = Path("Sources/JoyHarness/Resources/VERSION")
-        self.version_file.parent.mkdir(parents=True)
-        self.version_file.write_text("1.2.3\n")
-        self.git("add", ".")
-        self.git("commit", "-qm", "original release")
-        self.tag_sha = self.git("rev-parse", "HEAD")
-        self.git("tag", "v1.2.3")
-        self.version_file.write_text("1.2.4\n")
-        self.git("commit", "-qam", "later application changes")
-        self.main_sha = self.git("rev-parse", "HEAD")
         environment = patch.dict(os.environ, GITHUB_REF="refs/heads/main",
                                  GITHUB_SHA=self.main_sha, GITHUB_REPOSITORY="example/repo")
         environment.start()
@@ -44,9 +47,11 @@ class ReleasePlanTests(unittest.TestCase):
             )],
         }
 
-    def git(self, *args):
+    @staticmethod
+    def git(*args):
         return subprocess.check_output(
-            ["git", "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", *args],
+            ["git", "-c", "commit.gpgSign=false", "-c", "tag.gpgSign=false",
+             "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", *args],
             text=True, stderr=subprocess.DEVNULL,
         ).strip()
 
