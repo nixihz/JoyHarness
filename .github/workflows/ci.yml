@@ -94,9 +94,22 @@ jobs:
             .build/artifacts
             ~/Library/Caches/org.swift.swiftpm/manifests
 
-      - name: Run XCTest and Swift Testing
-        if: matrix.check == 'test'
-        run: task test:swift -- ${{ steps.tests.outputs.cache-hit == 'true' && '--skip-build' || '--disable-index-store' }}
+      - name: Build and run Swift tests
+        if: matrix.check == 'test' && steps.tests.outputs.cache-hit != 'true'
+        run: task test:swift -- --disable-index-store
+
+      # Even --skip-build loads SwiftPM manifests on a fresh runner.
+      - name: Run cached test bundle with both test libraries
+        if: matrix.check == 'test' && steps.tests.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          bundles=(.build/*-apple-macosx/debug/*.xctest .build/out/Products/Debug/*.xctest)
+          test "${#bundles[@]}" -eq 1
+          log="$RUNNER_TEMP/test-results.log"
+          xcrun xctest "${bundles[0]}" 2>&1 | tee "$log" | awk '!/^(◇|✔) (Test |Suite )/ || /Test run with/'
+          grep -Eq 'Executed [1-9][0-9]* tests?' "$log"
+          grep -Eq 'Test run with [1-9][0-9]* tests?' "$log"
 
       - name: Restore release executable
         if: matrix.check == 'release'
