@@ -17,6 +17,9 @@ struct SystemKeyRepeaterTests {
         let repeater = SystemKeyRepeater(initialDelay: 20_000_000, interval: 10_000_000) { events.append($0) }
         defer { repeater.stopAll() }
         let arrows: [SystemKey] = [.arrowUp, .arrowDown, .arrowLeft, .arrowRight]
+        repeater.start(.backspace)
+        repeater.stop(.backspace)
+        for key in [SystemKey.enter, .copy, .paste, .rightCommand] { repeater.start(key) }
         for key in arrows { repeater.start(key) }
         try await waitForRepeats { arrows.allSatisfy { key in events.filter { $0 == key }.count > 1 } }
         for key in arrows { #expect(events.filter { $0 == key }.count > 1) }
@@ -28,45 +31,32 @@ struct SystemKeyRepeaterTests {
         #expect(events.filter { $0 == .arrowLeft }.count == leftCount)
         #expect(events.count > count)
 
-        repeater.stopAll()
-        let finalCount = events.count
-        try await Task.sleep(nanoseconds: 80_000_000)
-        #expect(events.count == finalCount)
-    }
+        #expect(Set(events) == Set(arrows))
 
-    @Test func quickTapAndNonRepeatingShortcutsDoNotRepeat() async throws {
-        var events: [SystemKey] = []
-        let repeater = SystemKeyRepeater(initialDelay: 20_000_000, interval: 10_000_000) { events.append($0) }
-        defer { repeater.stopAll() }
-        repeater.start(.arrowUp)
-        repeater.stop(.arrowUp)
-        for key in [SystemKey.enter, .copy, .paste, .rightCommand] { repeater.start(key) }
-        try await Task.sleep(nanoseconds: 100_000_000)
-        #expect(events.isEmpty)
+        // A fresh hold gives the cancelled tasks time to run without a fixed sleep.
+        repeater.stopAll()
+        events.removeAll()
+        repeater.start(.backspace)
+        try await waitForRepeats { events.count >= 2 }
+        #expect(events.count >= 2)
+        #expect(Set(events) == [.backspace])
         let event = try #require(MouseBridge.makeSystemKeyEvent(.arrowUp, pressed: true, isRepeat: true))
         #expect(event.getIntegerValueField(.keyboardEventAutorepeat) == 1)
     }
 
-    @Test func remoteModeChangeAndDisconnectCancelHeldRepeat() async throws {
-        var repeats = 0
-        let repeater = SystemKeyRepeater(initialDelay: 20_000_000, interval: 10_000_000) { _ in repeats += 1 }
-        defer { repeater.stopAll() }
-        let bridge = ButtonBridge(mappingProvider: { ControllerMappingStore.defaultMappings(for: .xiaomiRemote)[$0] ?? .disabled })
+    @Test(arguments: [false, true])
+    func remoteModeChangeAndDisconnectReleaseHeldArrow(disconnect: Bool) {
+        let mappings = ControllerMappingStore.defaultMappings(for: .xiaomiRemote)
+        let bridge = ButtonBridge(mappingProvider: { mappings[$0] ?? .disabled })
+        var events: [Bool] = []
         bridge.systemKeyHandler = { key, pressed in
-            if pressed { repeater.start(key) } else { repeater.stop(key) }
+            if key == .arrowUp { events.append(pressed) }
         }
         bridge.setRemoteControllerActive(true)
-        for disconnect in [false, true] {
-            bridge.setOperationMode(.mapping)
-            bridge.handleRemoteButton(.dpadUp, isPressed: true)
-            let before = repeats
-            try await waitForRepeats { repeats > before }
-            #expect(repeats > before)
-            if disconnect { bridge.setRemoteControllerActive(false) }
-            else { bridge.setOperationMode(.native) }
-            let stopped = repeats
-            try await Task.sleep(nanoseconds: 80_000_000)
-            #expect(repeats == stopped)
-        }
+        bridge.handleRemoteButton(.dpadUp, isPressed: true)
+        #expect(events == [true])
+        if disconnect { bridge.setRemoteControllerActive(false) }
+        else { bridge.setOperationMode(.native) }
+        #expect(events == [true, false])
     }
 }

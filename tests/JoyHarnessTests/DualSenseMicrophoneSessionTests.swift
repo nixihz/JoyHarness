@@ -221,20 +221,6 @@ struct DualSenseMicrophoneSessionTests {
         #expect(f.probe.ptt == [true, false])
     }
 
-    @Test func manualSupplyIgnoresPTTMappingChangesAndCodexConnectionLoss() throws {
-        let f = try DualSenseSessionFixture()
-        defer { f.cleanup() }
-        f.session.startManual()
-        try f.makeReady()
-        f.probe.pttInputs = []
-        f.probe.pttIssue = "Codex Micro disconnected"
-        f.session.tick()
-
-        #expect(f.session.phase == .streaming)
-        #expect(f.probe.ptt.isEmpty)
-        #expect(f.probe.stoppedOutputs.isEmpty)
-    }
-
     @Test func recoveryCloseIsStillRequestedWhenReconnectionPrecedesTheOldCloseFailure() throws {
         let f = try DualSenseSessionFixture()
         defer { f.cleanup() }
@@ -298,6 +284,11 @@ struct DualSenseMicrophoneSessionTests {
         f.control([.rightTrigger])
         f.control([])
         #expect(f.session.phase == .streaming) // other physical releases do not own manual supply
+        f.probe.pttInputs = []
+        f.probe.pttIssue = "Codex Micro disconnected"
+        f.session.tick()
+        #expect(f.session.phase == .streaming)
+        #expect(f.probe.stoppedOutputs.isEmpty)
         f.session.stop()
         try f.confirmCloseAndNeutral()
         #expect(f.session.phase == .idle)

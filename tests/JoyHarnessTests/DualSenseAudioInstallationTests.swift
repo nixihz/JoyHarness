@@ -24,45 +24,43 @@ struct DualSenseAudioInstallationTests {
             try write("old-plist", to: plist)
             try write("old-xiaomi-plus-dualsense", to: hal.appendingPathComponent("JoyHarnessMicrophone.driver"))
             try write("yes", to: running)
-            let q = RemoteMicrophoneInstallation.shellQuote(root.path)
-            try script("""
-            case "$1" in
-              print) test -f \(q)/running ;;
-              bootout) rm -f \(q)/running ;;
-              enable) exit 0 ;;
-              bootstrap)
-                if [ -f \(q)/fail-bootstrap ]; then rm \(q)/fail-bootstrap; exit 1; fi
-                touch \(q)/running ;;
-              *) exit 2 ;;
-            esac
-            """, named: "launchctl")
-            try script("test ! -f \(q)/fail-signature", named: "codesign")
-            try script("exit 0", named: "chown")
-            try script("exit 1", named: "pgrep") // no real audio daemon touched
-            try script("exit 0", named: "killall")
         }
         deinit { try? FileManager.default.removeItem(at: root) }
         func write(_ value: String, to url: URL) throws { try value.write(to: url, atomically: true, encoding: .utf8) }
         func read(_ url: URL) throws -> String { try String(contentsOf: url) }
-        func script(_ text: String, named name: String) throws {
-            let url = root.appendingPathComponent(name)
-            try write("#!/bin/sh\n" + text + "\n", to: url)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
-        }
         func run(install: Bool = true) throws -> Int32 {
             var command = install ? DualSenseAudioInstallation.command(driver: source.appendingPathComponent("driver").path,
                 helper: source.appendingPathComponent("helper").path, remote: source.appendingPathComponent("remote").path,
                 driverHash: "123", helperHash: "456", remoteHash: "789") : DualSenseAudioInstallation.command()
             command = command.replacingOccurrences(of: "/Library/", with: root.path + "/Library/")
+            let q = RemoteMicrophoneInstallation.shellQuote(root.path)
+            let stubs = """
+            fake_launchctl() {
+                case "$1" in
+                  print) test -f \(q)/running ;;
+                  bootout) rm -f \(q)/running ;;
+                  enable) return 0 ;;
+                  bootstrap)
+                    if [ -f \(q)/fail-bootstrap ]; then rm \(q)/fail-bootstrap; return 1; fi
+                    touch \(q)/running ;;
+                  *) return 2 ;;
+                esac
+            }
+            fake_codesign() { test ! -f \(q)/fail-signature; }
+            fake_chown() { return 0; }
+            fake_pgrep() { return 1; }
+            fake_killall() { return 0; }
+            """
             for tool in ["/bin/launchctl", "/usr/bin/codesign", "/usr/sbin/chown", "/usr/bin/pgrep", "/usr/bin/killall"] {
-                command = command.replacingOccurrences(of: tool, with: RemoteMicrophoneInstallation.shellQuote(root.appendingPathComponent(URL(fileURLWithPath: tool).lastPathComponent).path))
+                command = command.replacingOccurrences(of: tool, with: "fake_" + URL(fileURLWithPath: tool).lastPathComponent)
             }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
-            process.arguments = ["-c", command]
+            process.arguments = ["-c", stubs + "\n" + command]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
-            try process.run(); process.waitUntilExit()
+            try process.run()
+            process.waitUntilExit()
             return process.terminationStatus
         }
     }
@@ -82,12 +80,12 @@ struct DualSenseAudioInstallationTests {
 
     @Test func migratesInPlaceAndUninstallKeepsXiaomi() throws {
         let f = try Fixture()
-        #expect(try f.run() == 0)
+        try #require(try f.run() == 0)
         #expect(try f.read(f.daemon) == "new-helper")
         #expect(try f.read(f.hal.appendingPathComponent("DualSenseAudio.driver")) == "new-driver")
         #expect(try f.read(f.hal.appendingPathComponent("JoyHarnessMicrophone.driver")) == "xiaomi-only")
         #expect(FileManager.default.fileExists(atPath: f.running.path))
-        #expect(try f.run(install: false) == 0)
+        try #require(try f.run(install: false) == 0)
         #expect(!FileManager.default.fileExists(atPath: f.daemon.path))
         #expect(!FileManager.default.fileExists(atPath: f.plist.path))
         #expect(!FileManager.default.fileExists(atPath: f.hal.appendingPathComponent("DualSenseAudio.driver").path))

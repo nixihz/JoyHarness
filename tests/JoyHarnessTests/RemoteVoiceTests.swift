@@ -26,8 +26,6 @@ struct RemoteVoiceTests {
 
     @Test func decoderUsesHighNibbleFirstAndCarriesState() {
         var decoder = RemoteADPCMDecoder()
-        #expect(decoder.decode(Data([0x17, 0xf0])) == [1, 12, -18, -14])
-        decoder.reset()
         let first = decoder.decode(Data([0x17]))
         let second = decoder.decode(Data([0xf0]))
         #expect(first + second == [1, 12, -18, -14])

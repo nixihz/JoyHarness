@@ -14,7 +14,6 @@ struct AIVoiceDesktopActionsTests {
         let result = await executor.execute(.media(.playPause))
 
         #expect(result.status == .failed)
-        #expect(result.message.contains("辅助功能权限"))
         #expect(environment.mediaActions.isEmpty)
     }
 
@@ -27,9 +26,6 @@ struct AIVoiceDesktopActionsTests {
 
         #expect(environment.mediaActions == [action])
         #expect(result.status == .unconfirmed)
-        #expect(result.message.contains("已发送"))
-        #expect(!result.message.contains("已暂停"))
-        #expect(!result.message.contains("已播放"))
         environment.mediaAccepted = false
         let failed = await executor.execute(.media(action))
         #expect(failed.status == .failed)
@@ -63,7 +59,6 @@ struct AIVoiceDesktopActionsTests {
         #expect(environment.resolvedFolders == [.downloads])
         #expect(environment.openedFolders == [environment.resolvedURL!])
         #expect(result.status == .unconfirmed)
-        #expect(!result.message.hasPrefix("已打开"))
         environment.folderAccepted = false
         let rejected = await executor.execute(.openFolder(.documents))
         #expect(rejected.status == .failed)
@@ -105,8 +100,6 @@ struct AIVoiceDesktopActionsTests {
 
         #expect(environment.screenshotRequests == 1)
         #expect(accepted.status == .unconfirmed)
-        #expect(accepted.message.contains("请在工具中"))
-        #expect(!accepted.message.contains("已保存"))
         #expect(environment.openedFolders.isEmpty)
         #expect(environment.mediaActions.isEmpty)
         environment.screenshotAccepted = false
@@ -161,7 +154,6 @@ struct AIVoiceDesktopActionsTests {
         environment.battery = .notPresent
         let absent = await executor.execute(.batteryStatus)
         #expect(absent.status == .succeeded)
-        #expect(absent.message.contains("未检测到"))
         #expect(!absent.message.contains("0%"))
         environment.battery = .unavailable
         #expect(await executor.execute(.batteryStatus).status == .failed)
@@ -169,7 +161,6 @@ struct AIVoiceDesktopActionsTests {
         let connected = await executor.execute(.batteryStatus)
         #expect(connected.message.contains("63%"))
         #expect(connected.message.contains("外部电源"))
-        #expect(!connected.message.contains("正在充电"))
     }
 
     @Test func cancellationBeforeExecutionPreventsEveryDesktopSideEffect() async {

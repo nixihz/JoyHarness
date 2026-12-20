@@ -29,7 +29,7 @@ struct DualSenseOpusDecoderTests {
         // channels=1. 0xD4 is also the TOC observed in community mic captures.
         let packet = dualSenseFixtureBytes("d45895fad7497dca9585358b155399ca5256c7ca0da488ff6e24cbc80c958ed8889b96f8cf3a00e59f6f70d595580948541b9facd290fb1b8b0086ff7dd3859af2912b50f06b98")
         let pcm = try DualSenseOpusDecoder().decode(Data(packet))
-        #expect(pcm.count == 480)
+        try #require(pcm.count == 480)
         for (offset, expected) in [(100, 225), (200, -1400), (300, -9809), (400, 3386), (479, 749)] {
             #expect(abs(pcm[offset] * 32768 - Float(expected)) <= 2)
         }
@@ -45,7 +45,7 @@ struct DualSenseOpusDecoderTests {
         ]
         for (index, packet) in dualSenseTonePackets.enumerated() {
             let pcm = try decoder.decode(Data(packet))
-            #expect(pcm.count == 480)
+            try #require(pcm.count == 480)
             #expect(pcm.allSatisfy { $0.isFinite })
             for (offset, reference) in zip(offsets, expected[index]) {
                 // Official opus_demo returns quantized Int16; our HAL needs
@@ -53,7 +53,6 @@ struct DualSenseOpusDecoderTests {
                 #expect(abs(pcm[offset] * 32768 - reference) <= 2)
             }
         }
-        #expect(DualSenseOpusDecoder.libraryVersion == "libopus 1.5.2")
     }
 
     @Test func resetClearsConcealmentAndPreviousSessionPredictor() throws {

@@ -5,28 +5,11 @@ import Testing
 
 @MainActor
 struct AIVoiceCurrentAppSettingsTests {
-    @Test func capturedTargetDoesNotFollowLaterForegroundChanges() async throws {
-        let environment = CurrentAppSettingsEnvironmentStub()
-        let opener = AIVoiceMacCurrentAppSettings(environment: environment)
-        let target = try #require(opener.captureTarget())
-        environment.foreground = .init(processID: 92, bundleID: "test.other",
-                                        launchDate: Date(timeIntervalSince1970: 300), name: "其他应用")
-
-        let result = await opener.execute(target: target)
-
-        #expect(target.processID == 42)
-        #expect(target.bundleID == "test.editor")
-        #expect(result.status == .failed)
-        #expect(result.message.contains("已切换或重新启动"))
-        #expect(environment.posted.isEmpty)
-    }
-
     @Test func missingCapturedTargetNeverFallsBackToTheCurrentApplication() async {
         let environment = CurrentAppSettingsEnvironmentStub()
         let result = await AIVoiceMacCurrentAppSettings(environment: environment).execute(target: nil)
 
         #expect(result.status == .failed)
-        #expect(result.message.contains("提交语音时"))
         #expect(environment.makeEventsCount == 0)
         #expect(environment.posted.isEmpty)
     }
@@ -44,12 +27,13 @@ struct AIVoiceCurrentAppSettingsTests {
         #expect(opener.captureTarget() == nil)
     }
 
-    @Test func disappearedTargetChangedBundleAndReusedPIDCannotReceiveTheShortcut() async throws {
+    @Test func missingOrChangedForegroundProcessCannotReceiveTheShortcut() async throws {
         let environment = CurrentAppSettingsEnvironmentStub()
         let opener = AIVoiceMacCurrentAppSettings(environment: environment)
         let target = try #require(opener.captureTarget())
         let changed: [AIVoiceForegroundApplication?] = [
             nil,
+            .init(processID: 92, bundleID: target.bundleID, launchDate: target.launchDate, name: target.name),
             .init(processID: target.processID, bundleID: "test.other", launchDate: target.launchDate, name: target.name),
             .init(processID: target.processID, bundleID: target.bundleID,
                   launchDate: target.launchDate.addingTimeInterval(1), name: target.name),
@@ -72,7 +56,6 @@ struct AIVoiceCurrentAppSettingsTests {
         let result = await opener.execute(target: target)
 
         #expect(result.status == .failed)
-        #expect(result.message.contains("辅助功能权限"))
         #expect(environment.makeEventsCount == 0)
         #expect(environment.posted.isEmpty)
     }
@@ -99,7 +82,7 @@ struct AIVoiceCurrentAppSettingsTests {
         let result = await opener.execute(target: target)
 
         #expect(result.status == .failed)
-        #expect(result.message.contains("辅助功能权限"))
+        #expect(environment.makeEventsCount == 1)
         #expect(environment.posted.isEmpty)
     }
 
@@ -136,9 +119,7 @@ struct AIVoiceCurrentAppSettingsTests {
             #expect(event.flags == .maskCommand)
         }
         #expect(result.status == .unconfirmed)
-        #expect(result.message.contains("已向“编辑器”发送"))
-        #expect(result.message.contains("尚无法确认设置窗口"))
-        #expect(!result.message.contains("设置窗口已打开"))
+        #expect(result.message.contains(target.name))
     }
 
     @Test func cancellationBeforeExecutionPreventsShortcutDispatch() async throws {

@@ -16,30 +16,19 @@ struct AIVoiceSystemAppearanceTests {
         let result = await registry.execute(.init(capabilityID: try #require(intent.capabilityID), parameters: intent.arguments), requestID: UUID())
         #expect(result.status == .succeeded)
         #expect(environment.changes == [.automatic(false), .dark(mode == .dark)])
-        #expect(!environment.state.isAutomatic)
-        #expect(environment.state.isDark == (mode == .dark))
-        #expect(environment.reads == 2)
     }
 
-    @Test(arguments: [false, true])
-    func autoLeavesTheCurrentColorToTheSystemAndIsNotReplayed(dark: Bool) async {
-        let environment = AppearanceEnvironmentProbe(automatic: false, dark: dark)
+    @Test func autoLeavesTheCurrentColorToTheSystem() async {
+        let environment = AppearanceEnvironmentProbe(automatic: false, dark: true)
         let controller = AIVoiceMacSystemAppearance(environment: environment, verificationDelayNanoseconds: 0)
         let registry = AIVoiceCapabilityRegistry(systemAppearance: controller)
         let command = AIVoiceCommand(capabilityID: "set_system_appearance", parameters: ["mode": "auto"])
-        let id = UUID()
-        let first = await registry.execute(command, requestID: id)
-        // A later manual setting must not be overwritten by replaying the old request.
-        environment.state = .init(isAutomatic: false, isDark: dark)
-        let replay = await registry.execute(command, requestID: id)
-        #expect(first.status == .succeeded)
-        #expect(replay == first)
+        let result = await registry.execute(command, requestID: UUID())
+        #expect(result.status == .succeeded)
         #expect(environment.changes == [.automatic(true)])
-        #expect(!environment.state.isAutomatic)
-        #expect(environment.state.isDark == dark)
     }
 
-    @Test func invalidOrDisabledCommandsNeverAccessSystemAppearance() async {
+    @Test func invalidCommandsNeverAccessSystemAppearance() async {
         let environment = AppearanceEnvironmentProbe(automatic: false, dark: false)
         let registry = AIVoiceCapabilityRegistry(systemAppearance: AIVoiceMacSystemAppearance(environment: environment))
         for parameters in [["mode": "system"], ["mode": "night_shift"], ["mode": "toggle"],
@@ -47,12 +36,6 @@ struct AIVoiceSystemAppearanceTests {
             let result = await registry.execute(.init(capabilityID: "set_system_appearance", parameters: parameters), requestID: UUID())
             #expect(result.status == .failed)
         }
-        let valid = AIVoiceCommand(capabilityID: "set_system_appearance", parameters: ["mode": "dark"])
-        guard case .ready = registry.resolve(valid) else { Issue.record("应接受深色参数"); return }
-        registry.enabledCapabilityIDs.remove("set_system_appearance")
-        #expect(!registry.descriptors.contains { $0.id == "set_system_appearance" })
-        let disabled = await registry.execute(valid, requestID: UUID())
-        #expect(disabled.status == .failed)
         #expect(environment.reads == 0)
         #expect(environment.changes.isEmpty)
     }

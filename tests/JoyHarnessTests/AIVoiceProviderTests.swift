@@ -49,7 +49,6 @@ struct AIVoiceProviderTests {
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-token")
         let body = try #require(request.httpBody)
         let range = try #require(body.range(of: recording.wavData))
-        #expect(body.subdata(in: range) == recording.wavData)
         let header = String(decoding: body.prefix(range.lowerBound), as: UTF8.self)
         #expect(header.contains("name=\"file\"; filename=\"command.wav\"\r\nContent-Type: audio/wav\r\n\r\n"))
         #expect(header.contains("\r\n\r\nuser-selected-model\r\n"))

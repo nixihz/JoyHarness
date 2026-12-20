@@ -214,25 +214,7 @@ struct AIVoiceSessionTests {
         #expect(fixture.probe.executedApplications == [original])
     }
 
-    @Test func releaseAfterCancellationDoesNotFinalizeOrSendTimestampedAudio() async throws {
-        let fixture = try VoiceSessionFixture()
-        defer { fixture.cleanup() }
-        fixture.session.begin()
-        try await waitUntil { fixture.session.phase == .listening }
-
-        fixture.session.cancel()
-        fixture.session.release(at: 123.456)
-        await Task.yield()
-
-        #expect(fixture.session.phase == .result)
-        #expect(fixture.probe.cancelCount == 1)
-        #expect(fixture.probe.finishedTimestamps.isEmpty)
-        #expect(fixture.probe.finishCount == 0)
-        #expect(fixture.probe.transcribeCount == 0)
-        #expect(fixture.probe.executed.isEmpty)
-    }
-
-    @Test func userCancellationPublishesNonCapturingStateBeforeTheHubCanCallBack() async throws {
+    @Test func userCancellationStopsCaptureBeforeHubCallbackAndIgnoresLateRelease() async throws {
         let fixture = try VoiceSessionFixture()
         defer { fixture.session.onUserCancel = nil; fixture.cleanup() }
         var callbackCount = 0
@@ -250,13 +232,15 @@ struct AIVoiceSessionTests {
         try await waitUntil { fixture.session.phase == .listening }
 
         fixture.session.cancel()
+        fixture.session.release(at: 123.456)
+        await Task.yield()
 
-        #expect(callbackCount == 1)
         #expect(observedCaptureStates == [false])
         #expect(fixture.probe.cancelCount == 1)
         #expect(fixture.session.phase == .result)
         #expect(fixture.probe.finishCount == 0)
         #expect(fixture.probe.finishedTimestamps.isEmpty)
+        #expect(fixture.probe.transcribeCount == 0)
         #expect(fixture.probe.executed.isEmpty)
     }
 
@@ -363,8 +347,7 @@ struct AIVoiceSessionTests {
 
         #expect(fixture.probe.executed.isEmpty)
         #expect(fixture.session.transcript == spoken)
-        #expect(fixture.session.choices.count == 1)
-        #expect(fixture.session.choices.first?.title == L10n.text("切换播放／暂停", "Toggle play/pause"))
+        #expect(fixture.session.choices.map(\.command) == [.init(capabilityID: "media_control", parameters: ["action": "play_pause"])])
     }
 
     @Test func choosingMediaToggleExecutesTheStoredCommandOnlyOnceWithoutAnotherConfirmation() async throws {
@@ -444,17 +427,15 @@ struct AIVoiceSessionTests {
         #expect(fixture.probe.transcribeCount == 0)
     }
 
-    private func waitUntil(_ predicate: () -> Bool) async throws {
-        for _ in 0..<2_000 {
-            if predicate() { return }
-            try await Task.sleep(nanoseconds: 1_000_000)
+    private func waitUntil(sourceLocation: SourceLocation = #_sourceLocation, _ predicate: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        await Task.yield()
+        while !predicate(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
         }
-        Issue.record("Voice session did not reach the expected async boundary")
-        throw VoiceSessionTestError.timedOut
+        try #require(predicate(), "Voice session did not reach the expected async boundary", sourceLocation: sourceLocation)
     }
 }
-
-private enum VoiceSessionTestError: Error { case timedOut }
 
 @MainActor
 private final class VoiceSessionFixture {

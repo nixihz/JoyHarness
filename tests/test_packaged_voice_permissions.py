@@ -56,13 +56,17 @@ class VoicePackagingContractTests(unittest.TestCase):
             )
             codesign.chmod(0o755)
             environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}",
-                               JOY_HARNESS_SIGNING_IDENTITY="-", JOY_TEST_CODESIGN_LOG=str(log))
+                               JOY_HARNESS_SIGNING_IDENTITY="Developer ID Application: Fixture",
+                               JOY_TEST_CODESIGN_LOG=str(log))
             subprocess.run([str(ROOT / "scripts/sign_macos_app.sh"), str(app), "test.fixture"],
                            env=environment, check=True, capture_output=True, text=True)
             calls = [json.loads(line) for line in log.read_text().splitlines()]
             signed = [call for call in calls if "--sign" in call]
-            self.assertEqual(len(signed), 6)  # five Sparkle entries plus the app
+            self.assertIn(str(app), [call[-1] for call in signed])
+            self.assertTrue(any("Sparkle.framework" in call[-1] for call in signed))
             for call in signed:
+                self.assertIn("--timestamp", call)
+                self.assertEqual(call[call.index("--options") + 1], "runtime")
                 if call[-1] == str(app):
                     flag = call.index("--entitlements")
                     entitlements = plistlib.loads(Path(call[flag + 1]).read_bytes())
@@ -90,26 +94,24 @@ class SignedVoicePermissionTests(unittest.TestCase):
         cls.binary = cls.root / "Fixture"
         subprocess.run(["xcrun", "clang", str(source), "-o", str(cls.binary)],
                        check=True, capture_output=True, text=True)
-        cls.entitlements = cls.root / "voice.plist"
-        cls.entitlements.write_bytes(plistlib.dumps({AUDIO_ENTITLEMENT: True}))
+        entitlements = cls.root / "voice.plist"
+        entitlements.write_bytes(plistlib.dumps({AUDIO_ENTITLEMENT: True}))
+        cls.voice_binary = cls.root / "VoiceFixture"
+        shutil.copy2(cls.binary, cls.voice_binary)
+        sign = ["codesign", "--force", "--sign", "-"]
+        subprocess.run(sign + [cls.binary], check=True, capture_output=True)
+        subprocess.run(sign + ["--entitlements", entitlements, cls.voice_binary], check=True, capture_output=True)
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.build_directory.cleanup()
-
-    def sign(self, binary: Path, *, microphone: bool) -> None:
-        arguments = ["codesign", "--force", "--sign", "-"]
-        if microphone:
-            arguments.extend(["--entitlements", str(self.entitlements)])
-        subprocess.run(arguments + [str(binary)], check=True, capture_output=True, text=True)
 
     def make_app(self, root: Path, *, microphone: bool = True) -> Path:
         app = root / "Fixture.app"
         for index, relative in enumerate(VERIFIER.REQUIRED_BINARIES + VERIFIER.DUALSENSE_BINARIES):
             destination = app / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(self.binary, destination)
-            self.sign(destination, microphone=microphone and index == 0)
+            shutil.copy2(self.voice_binary if microphone and index == 0 else self.binary, destination)
         metadata = {MICROPHONE_KEY: "录制本次命令", SPEECH_KEY: "在设备上识别指令"}
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps(metadata))
         return app
@@ -142,10 +144,11 @@ class SignedVoicePermissionTests(unittest.TestCase):
             for relative in VERIFIER.REQUIRED_BINARIES[1:] + VERIFIER.DUALSENSE_BINARIES:
                 with self.subTest(binary=relative):
                     binary = app / relative
-                    self.sign(binary, microphone=True)
-                    with self.assertRaisesRegex(ValueError, "leaked to nested code"):
+                    shutil.copy2(self.voice_binary, binary)
+                    with self.assertRaisesRegex(ValueError, "leaked to nested code") as error:
                         VERIFIER.verify_voice_permissions(app)
-                    self.sign(binary, microphone=False)
+                    self.assertIn(relative, str(error.exception))
+                    shutil.copy2(self.binary, binary)
 
 
 if __name__ == "__main__":

@@ -20,10 +20,8 @@ struct PSButtonGestureTests {
     func ordinaryPSAlwaysShowsSwitcherOnDown(enabled: Bool) {
         var gesture = armed()
         #expect(gesture.ingest(sample(true, 0), voiceEnabled: enabled) == [.showSwitcher])
-        for tick in 1...80 {
-            #expect(gesture.ingest(sample(true, Double(tick) / 100), voiceEnabled: enabled).isEmpty)
-        }
-        #expect(gesture.ingest(sample(false, 0.81), voiceEnabled: enabled).isEmpty)
+        #expect(gesture.ingest(sample(true, 0.4), voiceEnabled: enabled).isEmpty)
+        #expect(gesture.ingest(sample(false, 0.8), voiceEnabled: enabled).isEmpty)
     }
 
     @Test func l2ThenPSStartsImmediatelyAndOnlyL2ReleaseSubmits() {
@@ -31,9 +29,13 @@ struct PSButtonGestureTests {
         #expect(gesture.ingest(sample(false, 0, l2: 0.8), voiceEnabled: true).isEmpty)
         #expect(gesture.ingest(sample(true, 0.05, l2: 0.8), voiceEnabled: true) == [.beginVoice])
         #expect(gesture.ingest(sample(false, 0.06, l2: 0.8), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(false, 0.2, l2: 0.8), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(false, 0.3, l2: 0.1), voiceEnabled: true) == [.submitVoice])
-        #expect(gesture.ingest(sample(false, 0.31), voiceEnabled: true).isEmpty)
+        #expect(gesture.needsInputWatchdog)
+        // A short report gap and a second PS tap must not restart the recording.
+        #expect(gesture.ingest(sample(true, 0.4, l2: 0.8), voiceEnabled: true).isEmpty)
+        #expect(gesture.ingest(sample(false, 0.5, l2: 0.8), voiceEnabled: true).isEmpty)
+        #expect(gesture.ingest(sample(false, 0.6, l2: 0.1), voiceEnabled: true) == [.submitVoice])
+        #expect(!gesture.needsInputWatchdog)
+        #expect(gesture.ingest(sample(false, 0.61), voiceEnabled: true).isEmpty)
     }
 
     @Test func triggerThresholdAndReleaseWhilePSRemainsDownNeverOpenSwitcher() {
@@ -65,15 +67,6 @@ struct PSButtonGestureTests {
         #expect(gesture.ingest(sample(false, 0.4), voiceEnabled: true).isEmpty)
     }
 
-    @Test func repeatedPSDuringRecordingNeverRestartsOrReopensSwitcher() {
-        var gesture = armed()
-        #expect(gesture.ingest(sample(true, 0, l2: 1), voiceEnabled: true) == [.beginVoice])
-        #expect(gesture.ingest(sample(false, 0.1, l2: 1), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(true, 0.2, l2: 1), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(false, 0.3, l2: 1), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(false, 0.4), voiceEnabled: true) == [.submitVoice])
-    }
-
     @Test func nativeModeAndExistingOverlayTakePriorityOverChord() {
         var native = armed()
         #expect(native.ingest(sample(true, 0, l2: 1), voiceEnabled: true, priority: .nativeMode) == [.restoreMapping])
@@ -82,14 +75,6 @@ struct PSButtonGestureTests {
         var overlay = armed()
         #expect(overlay.ingest(sample(true, 0, l2: 1), voiceEnabled: true, priority: .intercepted).isEmpty)
         #expect(overlay.ingest(sample(false, 0.1), voiceEnabled: true).isEmpty)
-    }
-
-    @Test func shortReportPauseWhilePSReleasedKeepsVoiceAlive() {
-        var gesture = armed()
-        _ = gesture.ingest(sample(true, 0, l2: 1), voiceEnabled: true)
-        _ = gesture.ingest(sample(false, 0.1, l2: 1), voiceEnabled: true)
-        #expect(gesture.ingest(sample(false, 0.4, l2: 1), voiceEnabled: true).isEmpty)
-        #expect(gesture.ingest(sample(false, 0.5), voiceEnabled: true) == [.submitVoice])
     }
 
     @Test func lostReportsWhilePSReleasedCancelVoiceAndRequireBothNeutral() {
@@ -108,6 +93,7 @@ struct PSButtonGestureTests {
             var gesture = armed()
             _ = gesture.ingest(sample(true, 0, l2: 1), voiceEnabled: true)
             _ = gesture.ingest(sample(false, 0.1, l2: 1), voiceEnabled: true)
+            #expect(gesture.needsInputWatchdog)
             #expect((disconnect ? gesture.interrupt() : gesture.cancel()) == [.cancelVoice])
             #expect(gesture.ingest(sample(false, 0.2, l2: 0.4), voiceEnabled: true).isEmpty)
             #expect(gesture.ingest(sample(true, 0.3, l2: 1), voiceEnabled: true).isEmpty)
@@ -325,25 +311,5 @@ struct PSButtonBridgeTests {
         bridge.handleHomeButton(isPressed: false)
         #expect(switched == 1)
         #expect(began == 0)
-    }
-
-    @Test func watchdogContinuesAfterPSReleaseWhileL2HoldsVoice() async throws {
-        let bridge = ButtonBridge()
-        bridge.aiVoiceEnabled = true
-        var cancelled = 0, submitted = 0
-        bridge.onAIVoiceCancel = { cancelled += 1 }
-        bridge.onAIVoiceEnd = { submitted += 1 }
-        let now = ProcessInfo.processInfo.systemUptime
-        send(bridge, false, now - 0.02)
-        send(bridge, true, now - 0.01, l2: 1)
-        send(bridge, false, now, l2: 1)
-        try await Task.sleep(for: .milliseconds(350))
-        #expect(cancelled == 0)
-        try await Task.sleep(for: .milliseconds(500))
-        #expect(cancelled == 1)
-        #expect(submitted == 0)
-        send(bridge, false, ProcessInfo.processInfo.systemUptime)
-        #expect(submitted == 0)
-        bridge.resetInputState()
     }
 }

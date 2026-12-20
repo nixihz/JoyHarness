@@ -30,6 +30,7 @@ fi
     harness.write_text('''#include "ds5_game_mode.h"
 #include <string.h>
 int main(int argc, char **argv) {
+ if (argc != 2) return 2;
  if (!strcmp(argv[1],"acquire")) return ds5_game_mode_acquire() ? 0 : 1;
  if (!strcmp(argv[1],"recover")) { ds5_game_mode_recover(); return 0; }
  if (!ds5_game_mode_acquire() || !ds5_game_mode_acquire()) return 1;

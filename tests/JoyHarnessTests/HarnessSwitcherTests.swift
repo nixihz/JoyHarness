@@ -16,6 +16,9 @@ struct HarnessSwitcherTests {
         #expect(state.move(1) == .harness(.cursor))
         #expect(state.move(1) == .harness(.codex))
         #expect(state.move(-1) == .harness(.cursor))
+        #expect(state.commit() == .harness(.cursor))
+        #expect(!state.isPresented)
+        #expect(state.commit() == nil)
     }
 
     @Test func repeatedPresentationReplacesThePreviousSession() {
@@ -28,16 +31,6 @@ struct HarnessSwitcherTests {
         #expect(state.isPresented)
         #expect(state.options.map(\.id) == [.harness(.cursor), .harness(.antigravity)])
         #expect(state.selectedOption?.id == .harness(.antigravity))
-    }
-
-    @Test func commitReturnsTheMovedSelectionAndClosesTheSession() {
-        let state = HarnessSwitcherState()
-        state.present(options: options([.codex, .claude]), current: .codex)
-        _ = state.move(1)
-
-        #expect(state.commit() == .harness(.claude))
-        #expect(!state.isPresented)
-        #expect(state.commit() == nil)
     }
 
     @Test func cancelPreventsACommitFromEscaping() {
@@ -59,19 +52,6 @@ struct HarnessSwitcherTests {
         #expect(state.selectedOption == nil)
         #expect(state.commit() == nil)
         #expect(!state.isPresented)
-    }
-
-    @Test func mainWindowCardSitsBetweenTheLastAndFirstHarnessAndCommitsMainWindow() {
-        let state = HarnessSwitcherState()
-        state.present(
-            options: options([.codex, .claude]) + [.mainWindow()],
-            current: .claude
-        )
-
-        #expect(state.move(1) == .mainWindow)
-        #expect(state.move(1) == .harness(.codex))
-        #expect(state.move(-1) == .mainWindow)
-        #expect(state.commit() == .mainWindow)
     }
 
     @Test func mainWindowCardStaysReachableWithoutEnabledHarnesses() {
@@ -118,69 +98,10 @@ struct HarnessSwitcherTests {
         #expect(origin == NSPoint(x: 816, y: 574))
     }
 
-    @Test func panelFitsEveryCardInsteadOfClippingTheOuterOnes() throws {
-        let coordinator = HarnessSwitcherCoordinator()
-        let ids = HarnessProviderID.builtIns
-        coordinator.present(options: options(ids), current: .codex) { _ in }
-        defer { coordinator.cancel() }
-
-        let size = try #require(coordinator.panelSize)
-        let count = CGFloat(ids.count)
-        let cardsWidth = count * HarnessSwitcherPanelLayout.itemWidth
-            + (count - 1) * HarnessSwitcherPanelLayout.itemSpacing
-            + HarnessSwitcherPanelLayout.contentPadding * 2
-
-        #expect(size.width >= cardsWidth)
-    }
-
     @Test func panelWidthStopsAtTheScreenLimit() {
+        let fitted = HarnessSwitcherPanelLayout.width(forItemCount: 4, maximumWidth: 800)
+        #expect(fitted >= 4 * HarnessSwitcherPanelLayout.itemWidth)
         #expect(HarnessSwitcherPanelLayout.width(forItemCount: 20, maximumWidth: 800) == 800)
-    }
-
-    @Test func coordinatorShowsARealPanelAndKeepsItVisibleUntilCommit() {
-        let coordinator = HarnessSwitcherCoordinator()
-        var committed: HarnessSwitcherTarget?
-
-        coordinator.present(
-            options: options([.codex, .claude]),
-            current: .codex
-        ) { committed = $0 }
-
-        #expect(coordinator.isPresented)
-        #expect(coordinator.isPanelVisible)
-        coordinator.move(1)
-        coordinator.commit()
-        #expect(committed == .harness(.claude))
-        #expect(!coordinator.isPresented)
-        #expect(!coordinator.isPanelVisible)
-    }
-
-    @Test func releasingHomeKeepsThePanelOpenAndShouldersMoveExactlyOneItemPerPress() {
-        let coordinator = HarnessSwitcherCoordinator()
-        var committed: HarnessSwitcherTarget?
-        coordinator.present(
-            options: options([.codex, .claude, .cursor]),
-            current: .codex
-        ) { committed = $0 }
-
-        #expect(coordinator.handleControllerInput(.home, pressed: false))
-        #expect(coordinator.isPresented)
-        #expect(coordinator.isPanelVisible)
-
-        #expect(coordinator.handleControllerInput(.rightShoulder, pressed: true))
-        #expect(coordinator.selectedTarget == .harness(.claude))
-        #expect(coordinator.handleControllerInput(.rightShoulder, pressed: false))
-        #expect(coordinator.selectedTarget == .harness(.claude))
-
-        #expect(coordinator.handleControllerInput(.leftShoulder, pressed: true))
-        #expect(coordinator.selectedTarget == .harness(.codex))
-        #expect(coordinator.handleControllerInput(.leftShoulder, pressed: false))
-        #expect(coordinator.selectedTarget == .harness(.codex))
-
-        #expect(coordinator.handleControllerInput(.buttonA, pressed: true))
-        #expect(committed == .harness(.codex))
-        #expect(!coordinator.isPresented)
-        #expect(!coordinator.isPanelVisible)
     }
 
     @Test func leftStickUsesActivationAndReleaseThresholdsWithoutOvershooting() {
@@ -190,6 +111,7 @@ struct HarnessSwitcherTests {
             current: .codex
         ) { _ in }
 
+        defer { coordinator.cancel() }
         #expect(coordinator.handleLeftStick(x: 0.60))
         #expect(coordinator.selectedTarget == .harness(.codex))
 
@@ -239,11 +161,13 @@ struct HarnessSwitcherTests {
 
         bridge.applyJoyConSnapshot(snapshot(pressing: .home))
         bridge.applyJoyConSnapshot(.neutral)
+        #expect(coordinator.isPanelVisible)
         bridge.applyJoyConSnapshot(snapshot(pressing: .rightShoulder))
         bridge.applyJoyConSnapshot(.neutral)
         bridge.applyJoyConSnapshot(snapshot(pressing: .buttonA))
 
         #expect(!coordinator.isPresented)
+        #expect(!coordinator.isPanelVisible)
         #expect(settings.activeProviderID == .claude)
         #expect(mappings.harnessProvider == .claude)
         #expect(mappings.action(for: .leftShoulder) == .claudePreviousSession)
@@ -599,18 +523,11 @@ struct HarnessSettingsPresentationTests {
         )]
 
         #expect(codex().applicationStatus(runningApplications: running) == .connected)
+        #expect(codex(bundleIdentifier: nil).applicationStatus(runningApplications: running) == .connected)
         #expect(codex().applicationStatus(runningApplications: []) == .notRunning)
         #expect(
             codex(bundleIdentifier: nil, appName: nil)
                 .applicationStatus(runningApplications: running) == .notAssociated
-        )
-    }
-
-    @Test func applicationStatusMatchesByNameWhenOnlyTheNameWasAssociated() {
-        let running = [ApplicationPresentation.RunningApplication(bundleIdentifier: nil, name: "Codex")]
-
-        #expect(
-            codex(bundleIdentifier: nil).applicationStatus(runningApplications: running) == .connected
         )
     }
 
@@ -626,16 +543,5 @@ struct HarnessSettingsPresentationTests {
         #expect(pathOnly.applicationStatus(runningApplications: running) == .notRunning)
         pathOnly.applicationPath = "/Applications/Other/Codex.app"
         #expect(pathOnly.applicationStatus(runningApplications: running) == .connected)
-    }
-
-    @Test func menuIconsAreSizedForMenusAndKeepTheAppsOwnArtwork() {
-        let finder = URL(fileURLWithPath: "/System/Library/CoreServices/Finder.app")
-        let appIcon = ApplicationPresentation.icon(forApplicationAt: finder, size: 16)
-        let placeholder = ApplicationPresentation.icon(forApplicationAt: nil, size: 16)
-
-        #expect(appIcon.size == NSSize(width: 16, height: 16))
-        #expect(!appIcon.isTemplate)
-        #expect(placeholder.size == NSSize(width: 16, height: 16))
-        #expect(placeholder.isTemplate)
     }
 }

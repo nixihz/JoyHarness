@@ -5,19 +5,20 @@ import Testing
 @Suite(.serialized)
 struct StatusRepositoryTests {
     @Test
-    func classifiesCurrentPayloadAsFreshAndRecordsReadTime() throws {
+    func writingToAMissingDirectoryProducesAFreshReadableStatus() throws {
         let directory = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
         let readAt = Date(timeIntervalSince1970: 1_800_000_000)
-        let statusURL = directory.appendingPathComponent("status.json")
+        let statusURL = directory.appendingPathComponent("nested/status.json")
         let status = makeStatus(timestamp: timestamp(readAt, fractionalSeconds: true))
-        try JSONEncoder().encode(status).write(to: statusURL)
 
         let repository = StatusRepository(
             statusURL: statusURL,
             freshnessInterval: 2,
             now: { readAt }
         )
+        try #require(repository.write(status))
+        #expect(repository.lastError == nil)
         let snapshot = repository.read()
 
         #expect(snapshot.freshness == .fresh)
@@ -100,22 +101,6 @@ struct StatusRepositoryTests {
         #expect(snapshot.freshness == .unavailable)
         #expect(snapshot.status == nil)
         #expect(snapshot.error == .invalidTimestamp("not-a-date"))
-    }
-
-    @Test
-    func writeCreatesDirectoryAndPersistsSharedCodablePayload() throws {
-        let directory = try makeTemporaryDirectory()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let statusURL = directory
-            .appendingPathComponent("nested")
-            .appendingPathComponent("status.json")
-        let date = Date(timeIntervalSince1970: 1_800_000_000)
-        let status = makeStatus(timestamp: timestamp(date))
-        let repository = StatusRepository(statusURL: statusURL, now: { date })
-
-        #expect(repository.write(status))
-        #expect(repository.lastError == nil)
-        #expect(repository.read().status == status)
     }
 
     @Test

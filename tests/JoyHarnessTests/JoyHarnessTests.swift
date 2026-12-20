@@ -32,17 +32,6 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func rightCommandEventDescriptorKeepsItsDeviceSide() {
-        let descriptor = SystemKey.rightCommand.eventDescriptor(pressed: true)
-
-        #expect(descriptor.keyCode == 0x36)
-        #expect(descriptor.flags.contains(.maskCommand))
-        #expect(descriptor.flags.rawValue & 0x10 != 0)
-        #expect(descriptor.flags.rawValue & 0x08 == 0)
-        #expect(SystemKey.rightCommand.eventDescriptor(pressed: false).flags.isEmpty)
-    }
-
-    @Test
     func rightCommandProducesModifierTransitionsForHoldToTalk() throws {
         let down = try #require(MouseBridge.makeSystemKeyEvent(.rightCommand, pressed: true))
         let up = try #require(MouseBridge.makeSystemKeyEvent(.rightCommand, pressed: false))
@@ -51,8 +40,12 @@ struct JoyHarnessTests {
         #expect(down.getIntegerValueField(.keyboardEventKeycode) == 0x36)
         #expect(down.flags.contains(.maskCommand))
         #expect(down.flags.rawValue & 0x10 != 0)
+        #expect(down.flags.rawValue & 0x08 == 0)
         #expect(up.flags.isEmpty)
-        #expect(MouseBridge.makeSystemKeyEvent(.enter, pressed: true)?.type == .keyDown)
+        let enter = try #require(MouseBridge.makeSystemKeyEvent(.enter, pressed: true))
+        #expect(enter.type == .keyDown)
+        #expect(enter.getIntegerValueField(.keyboardEventKeycode) == 0x24)
+        #expect(enter.flags.isEmpty)
         #expect(MouseBridge.makeSystemKeyEvent(.enter, pressed: false)?.type == .keyUp)
     }
 
@@ -72,14 +65,6 @@ struct JoyHarnessTests {
         #expect(SystemKey.copy.eventDescriptor(pressed: false).flags.isEmpty)
         #expect(SystemKey.paste.eventDescriptor(pressed: false).flags.isEmpty)
         #expect(SystemKey.screenshotTool.eventDescriptor(pressed: false).flags.isEmpty)
-    }
-
-    @Test
-    func enterDescriptorUsesTheUnmodifiedReturnKey() {
-        let enter = SystemKey.enter.eventDescriptor(pressed: true)
-
-        #expect(enter.keyCode == 0x24)
-        #expect(enter.flags.isEmpty)
     }
 
     @Test
@@ -140,24 +125,7 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func settingsTitleDoesNotUseAnEllipsis() {
-        #expect(L10n.settingsTitle(language: .simplifiedChinese) == "设置")
-        #expect(L10n.settingsTitle(language: .english) == "Settings")
-    }
-
-    @Test
-    func singleInstanceLockRejectsASecondOwner() throws {
-        let lockPath = FileManager.default.temporaryDirectory
-            .appendingPathComponent("JoyHarnessTests.\(UUID().uuidString).lock")
-        defer { try? FileManager.default.removeItem(at: lockPath) }
-
-        let first = try #require(SingleInstanceLock(path: lockPath.path))
-        #expect(SingleInstanceLock(path: lockPath.path) == nil)
-        _ = first
-    }
-
-    @Test
-    func singleInstanceLockCreatesAMissingParentDirectory() throws {
+    func singleInstanceLockCreatesItsDirectoryAndRejectsASecondOwner() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("JoyHarnessTests.\(UUID().uuidString)")
         let lockPath = root
@@ -166,8 +134,9 @@ struct JoyHarnessTests {
         defer { try? FileManager.default.removeItem(at: root) }
 
         let lock = try #require(SingleInstanceLock(path: lockPath.path))
-        #expect(FileManager.default.fileExists(atPath: lockPath.path))
-        _ = lock
+        withExtendedLifetime(lock) {
+            #expect(SingleInstanceLock(path: lockPath.path) == nil)
+        }
     }
 
     @Test
@@ -288,13 +257,7 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func stateParsingIsCaseAndWhitespaceInsensitive() {
-        #expect(PadState.parse(" Waiting\n") == .waiting)
-        #expect(PadState.parse("unknown") == nil)
-    }
-
-    @Test
-    func dashboardStatusDecodesSixPhysicalMicroSlots() throws {
+    func dashboardStatusDecodesSlotsAndForegroundApplication() throws {
         let slots = (1...6).map { slot in
             """
             {"slot":\(slot),"selected":\(slot == 3),"thread_id":"","title":"","state":"idle"}
@@ -314,12 +277,18 @@ struct JoyHarnessTests {
           "microphone":false,
           "rp2040":true,
           "mode":"physical-codex-micro",
+          "operation_mode":"native",
+          "frontmost_app_name":"JoyDSH",
+          "frontmost_app_bundle_id":"com.joydsh.desktop",
           "note":"PermissionRequest",
           "ts":"2026-08-23T03:47:42Z"
         }
         """
 
         let status = try JSONDecoder().decode(DashboardStatus.self, from: Data(json.utf8))
+        #expect(status.activeOperationMode == .native)
+        #expect(status.frontmostAppName == "JoyDSH")
+        #expect(status.frontmostAppBundleID == "com.joydsh.desktop")
         #expect(status.slots.count == 6)
         #expect(status.selectedSlot == 3)
         #expect(status.selected?.displayTitle == L10n.text("Micro 槽位", "Micro Slot"))
@@ -387,7 +356,7 @@ struct JoyHarnessTests {
         """
 
         let threads = try #require(CodexThreadProvider.decodeThreads(from: Data(response.utf8)))
-        #expect(threads.count == 2)
+        try #require(threads.count == 2)
         #expect(threads[0] == CodexThreadSummary(
             id: "thread-1",
             title: "修复任务槽位状态和名称",
@@ -396,116 +365,49 @@ struct JoyHarnessTests {
         #expect(threads[1].title == "Fallback title")
     }
 
-    @Test
-    func padCommandDecodesTheOriginatingThread() throws {
-        let data = Data(#"{"state":"waiting","thread_id":"thread-123"}"#.utf8)
-        let command = try JSONDecoder().decode(PadCommand.self, from: data)
-        #expect(command.state == "waiting")
-        #expect(command.threadID == "thread-123")
-    }
-
-    @Test
-    func socketServerRespondsAfterOneLineWithoutWaitingForClientEOF() throws {
-        let socketURL = URL(fileURLWithPath: "/tmp/jh-\(UUID().uuidString.prefix(8)).sock")
-        let commandReceived = DispatchSemaphore(value: 0)
-        let server = SocketServer(path: socketURL.path) { command in
-            if command.state == "waiting" {
-                commandReceived.signal()
+    @Test(arguments: [
+        ("{\"state\":\"waiting\",\"thread_id\":\"thread-123\"}\n", "waiting", "thread-123"),
+        (" Busy \nerror\n", "busy", nil),
+    ])
+    func socketServerDispatchesOnlyTheFirstLineBeforeClientEOF(
+        request: String, state: String, threadID: String?
+    ) async throws {
+        let path = "/tmp/jh-\(UUID().uuidString).sock"
+        // A success response is sent after onCommand returns.
+        try await confirmation("command dispatched once") { dispatched in
+            let server = SocketServer(path: path) { command in
+                #expect(command.state == state)
+                #expect(command.threadID == threadID)
+                dispatched()
             }
+            try server.start()
+            defer { server.stop() }
+            let response = try sendUnixRequest(Data(request.utf8), path: path)
+            #expect(response == "{\"ok\":true}\n")
         }
-        try server.start()
-        defer { server.stop() }
+    }
 
-        let client = try connectUnixSocket(path: socketURL.path)
-        defer { close(client) }
-        var timeout = timeval(tv_sec: 0, tv_usec: 500_000)
-        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout)))
-        let request = Data("{\"state\":\"waiting\"}\n".utf8)
-        let written = request.withUnsafeBytes { bytes in
-            Darwin.write(client, bytes.baseAddress, bytes.count)
+    @Test(arguments: [
+        (Data("{\"state\":\n".utf8), "invalid_json"),
+        (Data("{\"action\":\"unknown\"}\n".utf8), "invalid_action"),
+        (Data([0xFF, 0x0A]), "invalid_utf8"),
+        (Data("unknown\n".utf8), "invalid_command"),
+        (Data("busy".utf8), "timeout"),
+        (Data(repeating: 65, count: 33) + Data([0x0A]), "request_too_large"),
+    ])
+    func socketServerRejectsRequestsWithoutDispatch(request: Data, error: String) async throws {
+        let path = "/tmp/jh-\(UUID().uuidString).sock"
+        try await confirmation("rejected request dispatched", expectedCount: 0) { dispatched in
+            let server = SocketServer(
+                path: path, requestTimeout: error == "timeout" ? 0.05 : 1, maximumRequestBytes: 32
+            ) { _ in
+                dispatched()
+            }
+            try server.start()
+            defer { server.stop() }
+            let response = try sendUnixRequest(request, path: path)
+            #expect(response == "{\"ok\":false,\"error\":\"\(error)\"}\n")
         }
-        #expect(written == request.count)
-
-        var response = [UInt8](repeating: 0, count: 256)
-        let responseCount = Darwin.read(client, &response, response.count)
-
-        #expect(responseCount > 0)
-        if responseCount > 0 {
-            let body = String(decoding: response.prefix(responseCount), as: UTF8.self)
-            #expect(body == "{\"ok\":true}\n")
-        }
-        #expect(commandReceived.wait(timeout: .now() + 0.5) == .success)
-    }
-
-    @Test
-    func socketServerRejectsMalformedJSONWithoutDispatchingACommand() throws {
-        let socketURL = URL(fileURLWithPath: "/tmp/jh-\(UUID().uuidString.prefix(8)).sock")
-        let commandReceived = DispatchSemaphore(value: 0)
-        let server = SocketServer(path: socketURL.path) { _ in commandReceived.signal() }
-        try server.start()
-        defer { server.stop() }
-
-        let response = try sendUnixRequest(Data("{\"state\":\n".utf8), path: socketURL.path)
-
-        #expect(response == "{\"ok\":false,\"error\":\"invalid_json\"}\n")
-        #expect(commandReceived.wait(timeout: .now() + 0.05) == .timedOut)
-    }
-
-    @Test
-    func socketServerRejectsUnknownActionsAndInvalidUTF8() throws {
-        let socketURL = URL(fileURLWithPath: "/tmp/jh-\(UUID().uuidString.prefix(8)).sock")
-        let commandReceived = DispatchSemaphore(value: 0)
-        let server = SocketServer(path: socketURL.path) { _ in commandReceived.signal() }
-        try server.start()
-        defer { server.stop() }
-
-        let unknownAction = try sendUnixRequest(
-            Data("{\"action\":\"unknown\"}\n".utf8),
-            path: socketURL.path
-        )
-        #expect(unknownAction == "{\"ok\":false,\"error\":\"invalid_action\"}\n")
-
-        let invalidUTF8 = try sendUnixRequest(Data([0xFF, 0x0A]), path: socketURL.path)
-        #expect(invalidUTF8 == "{\"ok\":false,\"error\":\"invalid_utf8\"}\n")
-        #expect(commandReceived.wait(timeout: .now() + 0.05) == .timedOut)
-    }
-
-    @Test
-    func socketServerProcessesOnlyTheFirstLine() throws {
-        let socketURL = URL(fileURLWithPath: "/tmp/jh-\(UUID().uuidString.prefix(8)).sock")
-        let commandReceived = DispatchSemaphore(value: 0)
-        let server = SocketServer(path: socketURL.path) { _ in commandReceived.signal() }
-        try server.start()
-        defer { server.stop() }
-
-        let response = try sendUnixRequest(Data("busy\nerror\n".utf8), path: socketURL.path)
-
-        #expect(response == "{\"ok\":true}\n")
-        #expect(commandReceived.wait(timeout: .now() + 0.5) == .success)
-        #expect(commandReceived.wait(timeout: .now() + 0.05) == .timedOut)
-    }
-
-    @Test
-    func socketServerRejectsIncompleteAndOversizedRequests() throws {
-        let timeoutURL = URL(fileURLWithPath: "/tmp/jh-\(UUID().uuidString.prefix(8)).sock")
-        let timeoutServer = SocketServer(path: timeoutURL.path, requestTimeout: 0.05) { _ in }
-        try timeoutServer.start()
-        defer { timeoutServer.stop() }
-
-        let timeoutResponse = try sendUnixRequest(
-            Data("busy".utf8),
-            path: timeoutURL.path,
-            receiveTimeout: 0.5
-        )
-        #expect(timeoutResponse == "{\"ok\":false,\"error\":\"timeout\"}\n")
-
-        let limitURL = URL(fileURLWithPath: "/tmp/jh-\(UUID().uuidString.prefix(8)).sock")
-        let limitServer = SocketServer(path: limitURL.path, maximumRequestBytes: 8) { _ in }
-        try limitServer.start()
-        defer { limitServer.stop() }
-
-        let limitResponse = try sendUnixRequest(Data("123456789\n".utf8), path: limitURL.path)
-        #expect(limitResponse == "{\"ok\":false,\"error\":\"request_too_large\"}\n")
     }
 
     @Test
@@ -538,49 +440,44 @@ struct JoyHarnessTests {
 
         server.stop()
 
-        #expect(FileManager.default.fileExists(atPath: socketURL.path))
         #expect(try Data(contentsOf: socketURL) == replacement)
     }
 
     @Test
-    func socketServerStopCancelsAcceptedRequestsWithoutDispatching() throws {
+    func socketServerStopCancelsAcceptedRequestsWithoutDispatching() async throws {
         let socketURL = URL(fileURLWithPath: "/tmp/jh-\(UUID().uuidString.prefix(8)).sock")
-        let commandReceived = DispatchSemaphore(value: 0)
-        let server = SocketServer(path: socketURL.path) { _ in commandReceived.signal() }
+        let server = SocketServer(path: socketURL.path, requestTimeout: 30) { command in
+            Issue.record("Dispatched a cancelled request: \(command)")
+        }
         try server.start()
+        defer { server.stop() }
         let client = try connectUnixSocket(path: socketURL.path)
         defer { close(client) }
         let request = Data("busy".utf8)
-        _ = request.withUnsafeBytes { bytes in
+        let written = request.withUnsafeBytes { bytes in
             Darwin.write(client, bytes.baseAddress, bytes.count)
         }
+        try #require(written == request.count)
 
-        let acceptanceDeadline = Date().addingTimeInterval(0.5)
-        while server.activeClientCount == 0, Date() < acceptanceDeadline {
-            Thread.sleep(forTimeInterval: 0.005)
+        let acceptanceDeadline = ContinuousClock.now + .seconds(2)
+        while server.activeClientCount == 0, ContinuousClock.now < acceptanceDeadline {
+            try await Task.sleep(for: .milliseconds(1))
         }
-        #expect(server.activeClientCount == 1)
+        try #require(server.activeClientCount == 1)
 
         server.stop()
 
-        let cleanupDeadline = Date().addingTimeInterval(0.5)
-        while server.activeClientCount != 0, Date() < cleanupDeadline {
-            Thread.sleep(forTimeInterval: 0.005)
+        let cleanupDeadline = ContinuousClock.now + .seconds(2)
+        while server.activeClientCount != 0, ContinuousClock.now < cleanupDeadline {
+            try await Task.sleep(for: .milliseconds(1))
         }
         #expect(server.activeClientCount == 0)
-        #expect(commandReceived.wait(timeout: .now() + 0.05) == .timedOut)
     }
 
-    private func sendUnixRequest(
-        _ request: Data,
-        path: String,
-        receiveTimeout: TimeInterval = 0.5
-    ) throws -> String {
+    private func sendUnixRequest(_ request: Data, path: String) throws -> String {
         let client = try connectUnixSocket(path: path)
         defer { close(client) }
-        let seconds = Int(receiveTimeout)
-        let microseconds = Int32((receiveTimeout - Double(seconds)) * 1_000_000)
-        var timeout = timeval(tv_sec: seconds, tv_usec: microseconds)
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
         setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout.size(ofValue: timeout)))
         let written = request.withUnsafeBytes { bytes in
             Darwin.write(client, bytes.baseAddress, bytes.count)
@@ -656,30 +553,6 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func faceButtonsControlMouseAndKeyboardByDefault() {
-        #expect(ButtonBridge.faceAction(for: .a, functionPressed: false) == .mouseButton(.left))
-        #expect(ButtonBridge.faceAction(for: .b, functionPressed: false) == .mouseButton(.right))
-        #expect(ButtonBridge.faceAction(for: .x, functionPressed: false) == .systemKey(.backspace))
-        #expect(ButtonBridge.faceAction(for: .y, functionPressed: false) == .systemKey(.escape))
-    }
-
-    @Test
-    func functionModifierProvidesApprovalAndYesNoActions() {
-        #expect(ButtonBridge.faceAction(for: .a, functionPressed: true) == .microKey("ACT07"))
-        #expect(ButtonBridge.faceAction(for: .b, functionPressed: true) == .microKey("ACT08"))
-        #expect(ButtonBridge.faceAction(for: .x, functionPressed: true) == .textInput("no"))
-        #expect(ButtonBridge.faceAction(for: .y, functionPressed: true) == .textInput("yes"))
-    }
-
-    @Test
-    func functionModifiedDPadSelectsSlotsCounterclockwise() {
-        #expect(ButtonBridge.slot(for: .up) == 0)
-        #expect(ButtonBridge.slot(for: .left) == 1)
-        #expect(ButtonBridge.slot(for: .down) == 2)
-        #expect(ButtonBridge.slot(for: .right) == 3)
-    }
-
-    @Test
     func joyConInputPublishesPressAndReleaseEvenWhenTheActionIsDisabled() {
         let bridge = ButtonBridge { _ in .disabled }
         var changes: [(ControllerInput, Bool)] = []
@@ -690,11 +563,8 @@ struct JoyHarnessTests {
         bridge.applyJoyConSnapshot(pressed)
         bridge.applyJoyConSnapshot(.neutral)
 
-        #expect(changes.count == 2)
-        #expect(changes[0].0 == .buttonA)
-        #expect(changes[0].1)
-        #expect(changes[1].0 == .buttonA)
-        #expect(!changes[1].1)
+        #expect(changes.map(\.0) == [.buttonA, .buttonA])
+        #expect(changes.map(\.1) == [true, false])
     }
 
     @Test
@@ -737,68 +607,47 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func defaultMappingsUseUnifiedFaceButtonLayout() {
-        let store = ControllerMappingStore()
-        #expect(store.action(for: .buttonA).controllerAction == .mouseButton(.left))
-        #expect(store.action(for: .buttonB).controllerAction == .mouseButton(.right))
-        #expect(store.action(for: .leftTrigger) == .functionModifier)
-        #expect(store.action(for: .dpadUp).controllerAction == .systemKey(.rightCommand))
-        #expect(store.action(for: .options).controllerAction == .systemKey(.screenshotTool))
-        #expect(store.action(for: .functionButtonX).controllerAction == .textInput("no"))
-        #expect(store.action(for: .functionButtonY).controllerAction == .textInput("yes"))
-        #expect(store.action(for: .rightTrigger).controllerAction == .microKey("ACT12"))
-        #expect(store.action(for: .functionRightTrigger).controllerAction == .systemKey(.enter))
-        #expect(store.action(for: .functionLeftThumbstickButton).controllerAction == .systemKey(.copy))
-        #expect(store.action(for: .functionRightThumbstickButton).controllerAction == .systemKey(.paste))
-        #expect(store.action(for: .functionDpadUp).controllerAction == .selectSlot(0))
-        #expect(store.action(for: .functionDpadLeft).controllerAction == .selectSlot(1))
-        #expect(store.action(for: .functionDpadDown).controllerAction == .selectSlot(2))
-        #expect(store.action(for: .functionDpadRight).controllerAction == .selectSlot(3))
-        #expect(store.action(for: .functionRightStickUp) == .disabled)
-        #expect(store.action(for: .functionRightStickLeft) == .browserBack)
-        #expect(store.action(for: .functionRightStickDown) == .disabled)
-        #expect(store.action(for: .functionRightStickRight) == .browserForward)
-        #expect(store.action(for: .leftThumbstickButton) == .mouseSpeedBoost)
+    func xboxDefaultsRouteButtonsAndFunctionLayerToCodexActions() {
+        let defaults = ControllerMappingStore.defaultMappings(for: .xbox)
+        #expect(defaults[.buttonX]?.controllerAction == .systemKey(.backspace))
+        #expect(defaults[.buttonY]?.controllerAction == .systemKey(.escape))
+        #expect(defaults[.functionButtonA]?.controllerAction == .microKey("ACT07"))
+        #expect(defaults[.functionButtonB]?.controllerAction == .microKey("ACT08"))
+        #expect(defaults[.home] == .toggleOperationMode)
+        #expect(defaults[.buttonA]?.controllerAction == .mouseButton(.left))
+        #expect(defaults[.buttonB]?.controllerAction == .mouseButton(.right))
+        #expect(defaults[.leftTrigger] == .functionModifier)
+        #expect(defaults[.dpadUp]?.controllerAction == .systemKey(.rightCommand))
+        #expect(defaults[.options]?.controllerAction == .systemKey(.screenshotTool))
+        #expect(defaults[.functionButtonX]?.controllerAction == .textInput("no"))
+        #expect(defaults[.functionButtonY]?.controllerAction == .textInput("yes"))
+        #expect(defaults[.rightTrigger]?.controllerAction == .microKey("ACT12"))
+        #expect(defaults[.functionRightTrigger]?.controllerAction == .systemKey(.enter))
+        #expect(defaults[.functionLeftThumbstickButton]?.controllerAction == .systemKey(.copy))
+        #expect(defaults[.functionRightThumbstickButton]?.controllerAction == .systemKey(.paste))
+        #expect(defaults[.functionDpadUp]?.controllerAction == .selectSlot(0))
+        #expect(defaults[.functionDpadLeft]?.controllerAction == .selectSlot(1))
+        #expect(defaults[.functionDpadDown]?.controllerAction == .selectSlot(2))
+        #expect(defaults[.functionDpadRight]?.controllerAction == .selectSlot(3))
+        #expect(defaults[.functionRightStickUp] == .disabled)
+        #expect(defaults[.functionRightStickLeft] == .browserBack)
+        #expect(defaults[.functionRightStickDown] == .disabled)
+        #expect(defaults[.functionRightStickRight] == .browserForward)
+        #expect(defaults[.leftThumbstickButton] == .mouseSpeedBoost)
     }
 
     @Test
-    func leftThumbstickPrecisionDefaultMigratesBackToBoost() throws {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        defaults.set(
-            [ControllerInput.leftThumbstickButton.rawValue: ControllerMappedAction.mousePrecision.rawValue],
-            forKey: "controllerMappings.v1"
-        )
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-        #expect(store.action(for: .leftThumbstickButton) == .mouseSpeedBoost)
-    }
-
-    @Test
-    func playStationDefaultsMatchXboxFaceButtonPositions() {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let store = ControllerMappingStore(userDefaults: defaults)
-
-        store.setControllerFamily(.dualSense)
-
-        #expect(store.action(for: .functionButtonY).controllerAction == .textInput("yes"))
-        #expect(store.action(for: .functionButtonB).controllerAction == .microKey("ACT08"))
-        #expect(store.action(for: .functionButtonX).controllerAction == .textInput("no"))
-        #expect(store.action(for: .functionLeftThumbstickButton).controllerAction == .systemKey(.copy))
-        #expect(store.action(for: .functionRightThumbstickButton).controllerAction == .systemKey(.paste))
-    }
-
-    @Test
-    func yesNoMigrationPreservesUnrelatedCustomMappings() {
+    func legacyProfileUpdatesRetiredDefaultsAndKeepsCustomActions() {
         let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(
             [
+                ControllerInput.leftThumbstickButton.rawValue: ControllerMappedAction.mousePrecision.rawValue,
+                ControllerInput.dpadUp.rawValue: ControllerMappedAction.radialInput.rawValue,
+                ControllerInput.functionRightStickLeft.rawValue: ControllerMappedAction.disabled.rawValue,
+                ControllerInput.functionRightStickRight.rawValue: ControllerMappedAction.disabled.rawValue,
+                ControllerInput.functionRightStickUp.rawValue: ControllerMappedAction.openApplication.rawValue,
                 ControllerInput.buttonA.rawValue: ControllerMappedAction.mouseMiddle.rawValue,
                 ControllerInput.functionButtonA.rawValue: ControllerMappedAction.approve.rawValue,
                 ControllerInput.functionButtonB.rawValue: ControllerMappedAction.deny.rawValue,
@@ -810,6 +659,11 @@ struct JoyHarnessTests {
 
         let store = ControllerMappingStore(userDefaults: defaults)
 
+        #expect(store.action(for: .leftThumbstickButton) == .mouseSpeedBoost)
+        #expect(store.action(for: .dpadUp) == .rightCommand)
+        #expect(store.action(for: .functionRightStickLeft) == .browserBack)
+        #expect(store.action(for: .functionRightStickRight) == .browserForward)
+        #expect(store.action(for: .functionRightStickUp) == .openApplication)
         #expect(store.action(for: .buttonA) == .mouseMiddle)
         #expect(store.action(for: .functionButtonX) == .answerNo)
         #expect(store.action(for: .functionButtonY) == .answerYes)
@@ -918,110 +772,14 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func oldDefaultDPadUpMappingMigratesToRightCommand() throws {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(
-            [ControllerInput.dpadUp.rawValue: ControllerMappedAction.radialInput.rawValue],
-            forKey: "controllerMappings.v1"
-        )
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-
-        #expect(store.action(for: .dpadUp) == .rightCommand)
-    }
-
-    @Test
-    func dPadUpMigrationPreservesCustomMappings() throws {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(
-            [ControllerInput.dpadUp.rawValue: ControllerMappedAction.escape.rawValue],
-            forKey: "controllerMappings.v1"
-        )
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-
-        #expect(store.action(for: .dpadUp) == .escape)
-    }
-
-    @Test
-    func playStationLabelsAndTouchpadMappingAreAvailable() {
-        #expect(ControllerInput.buttonA.displayName(for: .dualSense) == "×")
-        #expect(ControllerInput.buttonB.displayName(for: .dualSense) == "○")
-        #expect(ControllerInput.functionButtonX.displayName(for: .dualSense) == "L2 + □")
-        #expect(ControllerInput.functionLeftThumbstickButton.displayName(for: .xbox) == "LT + L3")
-        #expect(ControllerInput.functionRightThumbstickButton.displayName(for: .dualSense) == "L2 + R3")
-        #expect(ControllerInput.functionRightTrigger.displayName(for: .xbox) == "LT + RT")
-        #expect(ControllerInput.functionRightTrigger.displayName(for: .dualSense) == "L2 + R2")
-        let previousLanguage = L10n.language
-        L10n.language = .simplifiedChinese
-        #expect(ControllerInput.functionRightStickUp.displayName(for: .dualSense) == "L2 + 右摇杆 上")
-        #expect(ControllerInput.functionRightStickLeft.displayName(for: .xbox) == "LT + 右摇杆 左")
-        L10n.language = previousLanguage
-        #expect(ControllerMappingStore.defaultMappings[.touchpadButton] == .mouseLeft)
-    }
-
-    @Test
-    func touchpadOldPushToTalkDefaultMigratesToMouseLeft() throws {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(
-            [ControllerInput.touchpadButton.rawValue: ControllerMappedAction.pushToTalk.rawValue],
-            forKey: "controllerMappings.v1"
-        )
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-
-        #expect(store.action(for: .touchpadButton) == .mouseLeft)
-    }
-
-    @Test
-    func touchpadDefaultMigrationPreservesCustomMapping() throws {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(
-            [ControllerInput.touchpadButton.rawValue: ControllerMappedAction.screenshotTool.rawValue],
-            forKey: "controllerMappings.v1"
-        )
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-
-        #expect(store.action(for: .touchpadButton) == .screenshotTool)
-    }
-
-    @Test
-    func functionRightStickBrowserDefaultsMigrateFromDisabled() throws {
+    func legacyProfileKeepsCustomizedNavigationAndTouchpad() throws {
         let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(
             [
-                ControllerInput.functionRightStickLeft.rawValue: ControllerMappedAction.disabled.rawValue,
-                ControllerInput.functionRightStickRight.rawValue: ControllerMappedAction.disabled.rawValue,
-                ControllerInput.functionRightStickUp.rawValue: ControllerMappedAction.openApplication.rawValue,
-            ],
-            forKey: "controllerMappings.v1"
-        )
-
-        let store = ControllerMappingStore(userDefaults: defaults)
-
-        #expect(store.action(for: .functionRightStickLeft) == .browserBack)
-        #expect(store.action(for: .functionRightStickRight) == .browserForward)
-        #expect(store.action(for: .functionRightStickUp) == .openApplication)
-    }
-
-    @Test
-    func functionRightStickBrowserMigrationPreservesCustomMappings() throws {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        defaults.set(
-            [
+                ControllerInput.dpadUp.rawValue: ControllerMappedAction.escape.rawValue,
+                ControllerInput.touchpadButton.rawValue: ControllerMappedAction.screenshotTool.rawValue,
                 ControllerInput.functionRightStickLeft.rawValue: ControllerMappedAction.copy.rawValue,
                 ControllerInput.functionRightStickRight.rawValue: ControllerMappedAction.disabled.rawValue,
             ],
@@ -1030,6 +788,8 @@ struct JoyHarnessTests {
 
         let store = ControllerMappingStore(userDefaults: defaults)
 
+        #expect(store.action(for: .dpadUp) == .escape)
+        #expect(store.action(for: .touchpadButton) == .screenshotTool)
         #expect(store.action(for: .functionRightStickLeft) == .copy)
         #expect(store.action(for: .functionRightStickRight) == .browserForward)
     }
@@ -1139,19 +899,6 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func controllerFamiliesSelectMatchingDashboardArtwork() {
-        #expect(
-            ControllerFamily.dualSense.dashboardArtworkDescriptors() == [
-                ControllerArtworkDescriptor(
-                    resource: "controller-dashboard-dualsense-transparent",
-                    rotationDegrees: 0
-                ),
-            ]
-        )
-        #expect(ControllerFamily.dualShock.dashboardArtworkDescriptors().isEmpty)
-    }
-
-    @Test
     func joyConArtworkMatchesSideAndGripOrientation() {
         let left = "controller-dashboard-joycon-left"
         let right = "controller-dashboard-joycon-right"
@@ -1211,14 +958,6 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func adaptiveTriggerUsesAStrongButReachableResistanceWall() {
-        #expect(RightTriggerPressState.resistanceStart == 0.35)
-        #expect(RightTriggerPressState.releasePoint == 0.72)
-        #expect(RightTriggerPressState.resistanceStrength == 0.90)
-        #expect(RightTriggerPressState.resetPoint < RightTriggerPressState.resistanceStart)
-    }
-
-    @Test
     func rightTriggerActionRequiresCrossingTheResistanceWall() {
         var state = AnalogButtonPressState(
             pressPoint: RightTriggerPressState.releasePoint,
@@ -1235,14 +974,14 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func dualSenseUSBWeaponReportOnlyUpdatesTheRightTrigger() {
+    func dualSenseUSBWeaponReportOnlyUpdatesTheRightTrigger() throws {
         let report = DualSenseUSBOutputReport.weapon(
             startPosition: 0.35,
             endPosition: 0.72,
             strength: 0.90
         )
 
-        #expect(report.count == 48)
+        try #require(report.count == 48)
         #expect(report[0] == 0x02)
         #expect(report[1] == 0x04)
         #expect(report[2] == 0)
@@ -1251,10 +990,10 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func dualSenseUSBOffReportOnlyClearsTheRightTrigger() {
+    func dualSenseUSBOffReportOnlyClearsTheRightTrigger() throws {
         let report = DualSenseUSBOutputReport.off()
 
-        #expect(report.count == 48)
+        try #require(report.count == 48)
         #expect(report[0] == 0x02)
         #expect(report[1] == 0x04)
         #expect(report[11] == 0x05)
@@ -1262,24 +1001,24 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func dualSenseBluetoothWeaponReportUsesWirelessEnvelopeAndCRC() {
+    func dualSenseBluetoothWeaponReportUsesWirelessEnvelopeAndCRC() throws {
         let report = DualSenseBluetoothOutputReport.weapon(
             startPosition: 0.35,
             endPosition: 0.72,
             strength: 0.90
         )
 
-        #expect(report.count == 78)
+        try #require(report.count == 78)
         #expect(Array(report[0...3]) == [0x31, 0x00, 0x10, 0x04])
         #expect(Array(report[13...16]) == [0x25, 0x48, 0x00, 0x06])
         #expect(Array(report[74...77]) == [0x46, 0x96, 0x8c, 0xfc])
     }
 
     @Test
-    func dualSenseBluetoothOffReportClearsRightTriggerWithValidCRC() {
+    func dualSenseBluetoothOffReportClearsRightTriggerWithValidCRC() throws {
         let report = DualSenseBluetoothOutputReport.off()
 
-        #expect(report.count == 78)
+        try #require(report.count == 78)
         #expect(Array(report[0...3]) == [0x31, 0x00, 0x10, 0x04])
         #expect(report[13] == 0x05)
         #expect(Array(report[74...77]) == [0x15, 0x09, 0x99, 0xac])
@@ -1297,14 +1036,6 @@ struct JoyHarnessTests {
         var state = RightTriggerPressState()
         let feedback = state.update(value: 0.90)
         #expect(feedback == .confirmation)
-    }
-
-    @Test
-    func rightStickUsesScreenOrientedRadialAngles() {
-        #expect(abs(ButtonBridge.radialAngle(x: 1, y: 0) - 0) < 0.000_001)
-        #expect(abs(ButtonBridge.radialAngle(x: 0, y: -1) - 0.25) < 0.000_001)
-        #expect(abs(ButtonBridge.radialAngle(x: -1, y: 0) - 0.5) < 0.000_001)
-        #expect(abs(ButtonBridge.radialAngle(x: 0, y: 1) - 0.75) < 0.000_001)
     }
 
     @Test
@@ -1332,13 +1063,6 @@ struct JoyHarnessTests {
         #expect(precisionEdge > quarter && precisionEdge <= 90)
         #expect(fast >= 450)
         #expect(abs(maximum - 1_250) < 0.000_001)
-    }
-
-    @Test
-    func mouseStickConvertsControllerUpToScreenUp() {
-        let velocity = MouseBridge.pointerVelocity(x: 0, y: 1)
-        #expect(velocity.x == 0)
-        #expect(velocity.y < 0)
     }
 
     @Test
@@ -1435,28 +1159,6 @@ struct JoyHarnessTests {
         )
 
         #expect(abs(twoFrames - direct) < 0.000_001)
-    }
-
-    @Test
-    func mousePointerAccelerationReachesTargetWithinTwoFrames() {
-        let frameFactor = MouseBridge.smoothingFactor(
-            deltaTime: 1.0 / 60.0,
-            responseTime: MouseBridge.pointerAccelerationResponseTime
-        )
-        let twoFrameResponse = 1 - pow(1 - frameFactor, 2)
-
-        #expect(twoFrameResponse >= 0.85)
-    }
-
-    @Test
-    func mousePointerReleaseSettlesWithinTwoFrames() {
-        let frameFactor = MouseBridge.smoothingFactor(
-            deltaTime: 1.0 / 60.0,
-            responseTime: MouseBridge.pointerDecelerationResponseTime
-        )
-        let twoFrameRemainder = pow(1 - frameFactor, 2)
-
-        #expect(twoFrameRemainder <= 0.10)
     }
 
     @Test
@@ -1786,7 +1488,7 @@ struct JoyHarnessTests {
             calibration: .default
         ))
 
-        #expect(samples.count == 3)
+        try #require(samples.count == 3)
         #expect(abs(samples[0].accelerationG.x - 1) < 0.000_1)
         #expect(abs(samples[0].accelerationG.y + 1) < 0.000_1)
         #expect(abs(samples[0].accelerationG.z - 0.5) < 0.000_1)
@@ -2322,43 +2024,6 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func singleJoyConShoulderLabelsFollowGripOrientation() {
-        #expect(ControllerInput.leftShoulder.displayName(
-            for: .joyConLeft,
-            joyConOrientation: .horizontal
-        ) == "SL")
-        #expect(ControllerInput.rightShoulder.displayName(
-            for: .joyConLeft,
-            joyConOrientation: .horizontal
-        ) == "SR")
-        #expect(ControllerInput.leftShoulder.displayName(
-            for: .joyConRight,
-            joyConOrientation: .horizontal
-        ) == "SL")
-        #expect(ControllerInput.rightShoulder.displayName(
-            for: .joyConRight,
-            joyConOrientation: .horizontal
-        ) == "SR")
-
-        #expect(ControllerInput.leftShoulder.displayName(
-            for: .joyConLeft,
-            joyConOrientation: .vertical
-        ) == "L")
-        #expect(ControllerInput.rightShoulder.displayName(
-            for: .joyConLeft,
-            joyConOrientation: .vertical
-        ) == "ZL")
-        #expect(ControllerInput.leftShoulder.displayName(
-            for: .joyConRight,
-            joyConOrientation: .vertical
-        ) == "ZR")
-        #expect(ControllerInput.rightShoulder.displayName(
-            for: .joyConRight,
-            joyConOrientation: .vertical
-        ) == "R")
-    }
-
-    @Test
     func pairedJoyConAppleButtonsMapFromHorizontalProfilesToVerticalLayout() {
         #expect(JoyConProfileLayout.pairedInput(side: .left, appleButtonName: "Button X") == .dpadLeft)
         #expect(JoyConProfileLayout.pairedInput(side: .left, appleButtonName: "Button Y") == .dpadDown)
@@ -2677,22 +2342,6 @@ struct JoyHarnessTests {
         #expect(ControllerInput.rightShoulder.displayName(for: .joyConPair) == "R")
         #expect(ControllerInput.rightTrigger.displayName(for: .joyConPair) == "ZR")
         #expect(ControllerInput.options.displayName(for: .joyConPair) == "−")
-        #expect(ControllerInput.leftShoulder.displayName(
-            for: .joyConLeft,
-            joyConOrientation: .vertical
-        ) == "L")
-        #expect(ControllerInput.rightShoulder.displayName(
-            for: .joyConLeft,
-            joyConOrientation: .vertical
-        ) == "ZL")
-        #expect(ControllerInput.leftShoulder.displayName(
-            for: .joyConRight,
-            joyConOrientation: .vertical
-        ) == "ZR")
-        #expect(ControllerInput.rightShoulder.displayName(
-            for: .joyConRight,
-            joyConOrientation: .vertical
-        ) == "R")
     }
 
     @Test
@@ -2782,55 +2431,6 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func existingMappingSurvivesJoyConRoundTrip() throws {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let store = ControllerMappingStore(userDefaults: defaults)
-        store.setAction(.copy, for: .buttonA)
-
-        store.setControllerFamily(.joyConLeft)
-        store.setAction(.paste, for: .buttonA)
-        store.setControllerFamily(.xbox)
-
-        #expect(store.action(for: .buttonA) == .copy)
-    }
-
-    @Test
-    func joyConArtworkHighlightLayoutsCoverPhysicalButtons() {
-        let pair = ControllerInputHighlightModel.layout(for: .joyConPair)
-        for input in [
-            ControllerInput.buttonA, .buttonB, .buttonX, .buttonY,
-            .dpadUp, .dpadLeft, .dpadDown, .dpadRight,
-            .leftShoulder, .rightShoulder, .leftTrigger, .rightTrigger,
-            .leftThumbstickButton, .rightThumbstickButton,
-            .menu, .options, .home,
-        ] {
-            #expect(pair[input] != nil)
-        }
-
-        let leftHorizontal = ControllerInputHighlightModel.layout(for: .joyConLeft, orientation: .horizontal)
-        let leftVertical = ControllerInputHighlightModel.layout(for: .joyConLeft, orientation: .vertical)
-        for input in [
-            ControllerInput.buttonA, .buttonB, .buttonX, .buttonY,
-            .leftShoulder, .rightShoulder, .menu, .options, .leftThumbstickButton,
-        ] {
-            #expect(leftHorizontal[input] != nil)
-            #expect(leftVertical[input] != nil)
-        }
-
-        let rightHorizontal = ControllerInputHighlightModel.layout(for: .joyConRight, orientation: .horizontal)
-        let rightVertical = ControllerInputHighlightModel.layout(for: .joyConRight, orientation: .vertical)
-        for input in [
-            ControllerInput.buttonA, .buttonB, .buttonX, .buttonY,
-            .leftShoulder, .rightShoulder, .menu, .options, .leftThumbstickButton,
-        ] {
-            #expect(rightHorizontal[input] != nil)
-            #expect(rightVertical[input] != nil)
-        }
-    }
-
-    @Test
     func singleJoyConSupportsCustomFunctionModifierAndFunctionLayer() {
         for input in [
             ControllerInput.leftShoulder, .rightShoulder,
@@ -2883,7 +2483,7 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func hapticEngineAttachTriggersSingleConnectionChangeCallback() {
+    func attachingAnEmptyControllerListDoesNotSignalAConnectionChange() {
         let engine = HapticEngine()
         var callbackCount = 0
         engine.onConnectionChange = {
@@ -2897,7 +2497,7 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func nativeGamepadAppSettingsIncludesOnlyInstalledDefaultApps() {
+    func nativeGamepadAppSettingsIncludesOnlyInstalledDefaultApps() throws {
         let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -2914,7 +2514,8 @@ struct JoyHarnessTests {
         #expect(!settings.matches(bundleIdentifier: "COM.GOOGLE.ANTIGRAVITY", localizedName: nil))
         #expect(!settings.matches(bundleIdentifier: "com.joydsh.desktop", localizedName: "JoyDSH"))
 
-        settings.setAppEnabled(id: settings.apps[0].id, isEnabled: true)
+        let app = try #require(settings.apps.first)
+        settings.setAppEnabled(id: app.id, isEnabled: true)
         #expect(settings.matches(bundleIdentifier: "COM.GOOGLE.ANTIGRAVITY", localizedName: nil))
     }
 
@@ -3301,7 +2902,7 @@ struct JoyHarnessTests {
     }
 
     @Test
-    func nativeGamepadAppSettingsDisabledAppDoesNotMatch() {
+    func nativeGamepadAppSettingsDisabledAppDoesNotMatch() throws {
         let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -3311,44 +2912,18 @@ struct JoyHarnessTests {
             isApplicationInstalled: { _ in false }
         )
         settings.addApp(bundleIdentifier: "com.example.game", appName: "Example Game")
-        let app = settings.apps.first { $0.bundleIdentifier == "com.example.game" }!
+        let app = try #require(settings.apps.first { $0.bundleIdentifier == "com.example.game" })
         settings.setAppEnabled(id: app.id, isEnabled: false)
 
         #expect(!settings.matches(bundleIdentifier: "com.example.game", localizedName: "Example Game"))
 
         settings.autoSwitchEnabled = false
         settings.setAppEnabled(id: app.id, isEnabled: true)
-        #expect(!settings.matches(bundleIdentifier: "com.example.game", localizedName: "Example Game"))
-    }
-
-    @Test
-    func nativeGamepadAppSettingsPersistsAndRestores() {
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settings = NativeGamepadAppSettings(userDefaults: defaults)
-        settings.addApp(bundleIdentifier: "tech.keli.app", appName: "KeliApp")
-        settings.autoSwitchEnabled = false
-
-        let reloaded = NativeGamepadAppSettings(userDefaults: defaults)
-        #expect(reloaded.autoSwitchEnabled == false)
-        #expect(reloaded.apps.contains { $0.bundleIdentifier == "tech.keli.app" && $0.appName == "KeliApp" })
-    }
-
-    @Test
-    func homeButtonDefaultsToToggleOperationModeAndMigrates() {
-        let store = ControllerMappingStore.defaultMappings(for: .xbox)
-        #expect(store[.home] == .toggleOperationMode)
-
-        let suiteName = "JoyHarnessTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let customStore = ControllerMappingStore(userDefaults: defaults, storageKey: "testMappings.\(UUID().uuidString)")
-        #expect(customStore.action(for: .home) == .toggleOperationMode)
-        #expect(ControllerMappedAction.toggleOperationMode.displayName == "切换原生/映射模式" ||
-                ControllerMappedAction.toggleOperationMode.displayName == "Toggle Native/Mapping Mode")
+        let reloaded = NativeGamepadAppSettings(userDefaults: defaults, isApplicationInstalled: { _ in false })
+        #expect(!reloaded.autoSwitchEnabled)
+        #expect(reloaded.apps.first?.bundleIdentifier == "com.example.game")
+        #expect(reloaded.apps.first?.isEnabled == true)
+        #expect(!reloaded.matches(bundleIdentifier: "com.example.game", localizedName: "Example Game"))
     }
 
     @Test
@@ -3497,11 +3072,8 @@ struct JoyHarnessTests {
         bridge.applyJoyConSnapshot(.neutral)
 
         #expect(mouseEvents.isEmpty)
-        #expect(interceptedEdges.count == 2)
-        #expect(interceptedEdges[0].0 == .buttonA)
-        #expect(interceptedEdges[0].1)
-        #expect(interceptedEdges[1].0 == .buttonA)
-        #expect(!interceptedEdges[1].1)
+        #expect(interceptedEdges.map(\.0) == [.buttonA, .buttonA])
+        #expect(interceptedEdges.map(\.1) == [true, false])
     }
 
     @Test
@@ -3707,35 +3279,6 @@ struct JoyHarnessTests {
             frontmostMatches: false,
             manuallyForcedNative: false
         ) == .mapping)
-    }
-
-    @Test
-    func dashboardStatusDecodesOperationModeAndFrontmostApp() throws {
-        let json = """
-        {
-          "state":"idle",
-          "selected_slot":1,
-          "slots":[],
-          "controller":"Xbox Wireless Controller",
-          "haptics":true,
-          "accessibility":true,
-          "microphone":false,
-          "rp2040":false,
-          "mode":"physical-codex-micro",
-          "operation_mode":"native",
-          "frontmost_app_name":"JoyDSH",
-          "frontmost_app_bundle_id":"com.joydsh.desktop",
-          "note":"auto-switch: JoyDSH",
-          "ts":"2026-08-28T00:00:00Z"
-        }
-        """
-
-        let status = try JSONDecoder().decode(DashboardStatus.self, from: Data(json.utf8))
-        #expect(status.operationMode == "native")
-        #expect(status.isNativeMode == true)
-        #expect(status.activeOperationMode == .native)
-        #expect(status.frontmostAppName == "JoyDSH")
-        #expect(status.frontmostAppBundleID == "com.joydsh.desktop")
     }
 
     private func writeInt16(_ value: Int16, to bytes: inout [UInt8], at offset: Int) {

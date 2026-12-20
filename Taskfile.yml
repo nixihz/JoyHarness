@@ -28,18 +28,30 @@ tasks:
       - bash scripts/flash_rp2040_firmware.sh
 
   test:
-    desc: Test the Swift bridge and installation migrations
+    desc: Run the Swift, driver, and Python suites
+    deps: [test:swift, test:drivers, test:python]
+
+  test:swift:
+    internal: true
     cmds:
-      - swift test --no-parallel
+      - swift test --no-parallel --quiet
+
+  test:drivers:
+    internal: true
+    cmds:
       - bash scripts/test_microphone_driver.sh
       - python3 scripts/test_dualsense_game_mode.py
       - bash scripts/test_dualsense_controls.sh
-      - python3 -m unittest discover -s tests -v
+
+  test:python:
+    internal: true
+    cmds:
+      - python3 -m unittest discover -s tests -q
 
   lint:
     desc: Lint shell scripts
     cmds:
-      - shellcheck scripts/*.sh
+      - shellcheck --enable=check-unassigned-uppercase scripts/*.sh
 
   ci:
     desc: Run the same application checks as pull request CI

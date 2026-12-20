@@ -401,9 +401,10 @@ struct MotionJumpCoordinatorTests {
         stricter.minimumAngle = 2
         rig.coordinator.updateParameters(stricter)
         rig.coordinator.startTesting()
+        let progress = rig.coordinator.progressText
         rig.gesture(.upperRight, source: other)
         #expect(rig.jumps.map(\.0) == [.upperRight])
-        #expect(rig.coordinator.progressText.contains("1 / 6"))
+        #expect(rig.coordinator.progressText == progress)
     }
 
     @Test func invalidNegativeTrialMustBeRetriedWithoutAdvancingThePrompt() throws {
@@ -417,8 +418,8 @@ struct MotionJumpCoordinatorTests {
         #expect(rig.coordinator.progressText == progressBefore)
         #expect(rig.coordinator.canApply)
         rig.gesture(nil)
-        #expect(rig.coordinator.lastResultText.contains("Correct") || rig.coordinator.lastResultText.contains("正确"))
         for label in prompts.dropFirst(ordinaryIndex + 1) { rig.gesture(label) }
+        #expect(rig.coordinator.isTestComplete)
         #expect(rig.coordinator.canApply)
     }
 

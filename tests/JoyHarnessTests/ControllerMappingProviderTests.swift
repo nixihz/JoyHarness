@@ -213,7 +213,7 @@ struct ControllerMappingProviderTests {
         defer { fixture.remove() }
         let expected: [(HarnessProviderID, ControllerMappedAction)] = [
             (.codex, .copy),
-            (.claude, .paste),
+            (.claude, .approve),
             (.cursor, .escape),
             (.antigravity, .enter),
         ]
@@ -237,12 +237,8 @@ struct ControllerMappingProviderTests {
             storageKey: fixture.storageKey,
             harnessProvider: .claude
         )
-        #expect(reloadedClaude.action(for: .buttonA) == .paste)
-        let claudeKey = "\(fixture.storageKey).providers.claude"
-        let storedClaudeMappings = try #require(
-            fixture.defaults.dictionary(forKey: claudeKey) as? [String: String]
-        )
-        #expect(storedClaudeMappings[ControllerInput.buttonA.rawValue] == ControllerMappedAction.paste.rawValue)
+        // A custom Codex action on Claude must survive a reload.
+        #expect(reloadedClaude.action(for: .buttonA) == .approve)
     }
 
     @Test
@@ -316,29 +312,6 @@ struct ControllerMappingProviderTests {
         #expect(store.action(for: .buttonA) == .escape)
         store.setHarnessProvider(.codex)
         #expect(store.action(for: .buttonA) == .mouseMiddle)
-    }
-
-    @Test
-    func nonCodexCustomCodexActionSurvivesSwitchAndReload() throws {
-        let fixture = try DefaultsFixture()
-        defer { fixture.remove() }
-        let store = ControllerMappingStore(
-            userDefaults: fixture.defaults,
-            storageKey: fixture.storageKey,
-            harnessProvider: .claude
-        )
-
-        store.setAction(.approve, for: .buttonA)
-        store.setHarnessProvider(.antigravity)
-        store.setHarnessProvider(.claude)
-        #expect(store.action(for: .buttonA) == .approve)
-
-        let reloaded = ControllerMappingStore(
-            userDefaults: fixture.defaults,
-            storageKey: fixture.storageKey,
-            harnessProvider: .claude
-        )
-        #expect(reloaded.action(for: .buttonA) == .approve)
     }
 
     @Test

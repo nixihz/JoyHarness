@@ -55,7 +55,7 @@ identity_is_developer_id() {
     return 0
   fi
   security find-identity -v -p codesigning 2>/dev/null \
-    | grep -Eq "^ *[0-9]+\\) *${identity} *\"Developer ID Application:"
+    | grep -E "^ *[0-9]+\\) *${identity} *\"Developer ID Application:" >/dev/null
 }
 
 if [[ "${SIGNING_MODE}" == "local" ]]; then

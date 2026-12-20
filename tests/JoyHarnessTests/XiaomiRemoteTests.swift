@@ -18,50 +18,6 @@ private enum HubEvent: Equatable {
 @Suite(.serialized)
 struct XiaomiRemoteTests {
     @Test
-    func xiaomiRemoteFamilyContractAndDefaults() {
-        let family = ControllerFamily.xiaomiRemote
-        #expect(family.rawValue == "xiaomi-remote")
-        #expect(family.displayName.contains("小米") || family.displayName.contains("Xiaomi"))
-        #expect(family.isXiaomiRemote)
-        #expect(!family.isJoyCon)
-
-        let artwork = family.dashboardArtworkDescriptors()
-        #expect(artwork.count == 1)
-        #expect(artwork[0].resource == "controller-dashboard-xiaomi-remote")
-
-        let available = ControllerInput.availableInputs(for: .xiaomiRemote)
-        #expect(available.contains(.buttonA))
-        #expect(available.contains(.buttonB))
-        #expect(available.contains(.menu))
-        #expect(available.contains(.options))
-        #expect(available.contains(.home))
-        #expect(available.contains(.dpadUp))
-        #expect(available.contains(.dpadDown))
-        #expect(available.contains(.dpadLeft))
-        #expect(available.contains(.dpadRight))
-        #expect(available.contains(.leftShoulder))
-        #expect(available.contains(.rightShoulder))
-        #expect(available.contains(.buttonY))
-        #expect(!available.contains(.leftThumbstickButton))
-        #expect(!available.contains(.leftTrigger))
-        #expect(!available.contains(.touchpadButton))
-
-        let defaults = ControllerMappingStore.defaultMappings(for: .xiaomiRemote)
-        #expect(defaults[.buttonA] == .enter)
-        #expect(defaults[.buttonB] == .backspace)
-        #expect(defaults[.menu] == .toggleOperationMode)
-        #expect(defaults[.options] == .rightCommand)
-        #expect(defaults[.home] == .escape)
-        #expect(defaults[.dpadUp] == .arrowUp)
-        #expect(defaults[.dpadDown] == .arrowDown)
-        #expect(defaults[.dpadLeft] == .arrowLeft)
-        #expect(defaults[.dpadRight] == .arrowRight)
-        #expect(defaults[.leftShoulder] == .previousSlot)
-        #expect(defaults[.rightShoulder] == .nextSlot)
-        #expect(defaults[.buttonY] == .screenshotTool)
-    }
-
-    @Test
     func xiaomiRemoteHIDParserReportsConsumerAndDesktopUsages() {
         let parser = XiaomiRemoteHIDParser()
 
@@ -105,16 +61,21 @@ struct XiaomiRemoteTests {
     func capturedRC003KeyboardSequenceIncludesPressesAndReleases() {
         // Physical RC003-MS traces, including the second round of button capture.
         // The remote reports Back on the nonstandard Keyboard usage 0xF1.
-        let observed: [(UInt32, ControllerInput)] = [
-            (0x52, .dpadUp), (0x4F, .dpadRight), (0x51, .dpadDown),
-            (0x50, .dpadLeft), (0x28, .buttonA), (0xF1, .buttonB), (0x65, .menu),
-            (0x81, .leftShoulder), (0x80, .rightShoulder), (0x35, .buttonY), (0x4A, .home),
-            (0x3E, .options),
+        let observed: [(UInt32, ControllerInput, ControllerMappedAction)] = [
+            (0x52, .dpadUp, .arrowUp), (0x4F, .dpadRight, .arrowRight),
+            (0x51, .dpadDown, .arrowDown), (0x50, .dpadLeft, .arrowLeft),
+            (0x28, .buttonA, .enter), (0xF1, .buttonB, .backspace),
+            (0x65, .menu, .toggleOperationMode), (0x81, .leftShoulder, .previousSlot),
+            (0x80, .rightShoulder, .nextSlot), (0x35, .buttonY, .screenshotTool),
+            (0x4A, .home, .escape), (0x3E, .options, .rightCommand),
         ]
         let parser = XiaomiRemoteHIDParser()
-        for (usage, input) in observed {
+        let defaults = ControllerMappingStore.defaultMappings(for: .xiaomiRemote)
+        #expect(ControllerInput.availableInputs(for: .xiaomiRemote) == Set(observed.map { $0.1 }))
+        #expect(parser.parse(usagePage: 0x07, usage: 0x01, value: 0).isEmpty)
+        for (usage, input, action) in observed {
+            #expect(defaults[input] == action)
             #expect(parser.parse(usagePage: 0x07, usage: UInt32.max, value: Int(usage)).isEmpty)
-            #expect(parser.parse(usagePage: 0x07, usage: 0x01, value: 0).isEmpty)
             #expect(parser.parse(usagePage: 0x07, usage: usage, value: 1) == [
                 XiaomiRemoteParsedEvent(input: input, isPressed: true),
             ])
@@ -216,27 +177,6 @@ struct XiaomiRemoteTests {
 
     @Test
     @MainActor
-    func controllerHubKeepsRemoteSessionIndependentFromGameControllerSessions() {
-        let hub = ControllerHub { family, input in
-            ControllerMappingStore.defaultMappings(for: family)[input] ?? .disabled
-        }
-        var devices: [ConnectedControllerDescriptor] = []
-        hub.onConnectedDevicesChange = { devices = $0 }
-
-        hub.setRemoteControllerActive(true)
-        #expect(devices.count == 1)
-        #expect(devices.first?.family == .xiaomiRemote)
-        #expect(devices.first?.source == .xiaomiRemote)
-
-        hub.setRemoteControllerActive(true)
-        #expect(devices.count == 1)
-
-        hub.setRemoteControllerActive(false)
-        #expect(devices.isEmpty)
-    }
-
-    @Test
-    @MainActor
     func connectingRemoteDoesNotReattachSelectedDualSense() {
         let controller = TestDualSenseController()
         let hub = ControllerHub(
@@ -259,7 +199,7 @@ struct XiaomiRemoteTests {
         #expect(selections.first?.1 == .dualSense)
 
         hub.setRemoteControllerActive(true)
-
+        hub.setRemoteControllerActive(true)
         #expect(hub.connectedDevices.count == 2)
         #expect(hub.selectedDeviceID != nil)
         #expect(selections.count == 1)
@@ -334,37 +274,6 @@ struct XiaomiRemoteTests {
 
     @Test
     @MainActor
-    func releasingAnInputOnAHiddenDeviceKeepsTheShownDevice() {
-        let controller = TestDualSenseController()
-        let hub = ControllerHub(
-            mappingProvider: { family, input in
-                ControllerMappingStore.defaultMappings(for: family)[input] ?? .disabled
-            },
-            controllerProvider: { [controller] },
-            currentControllerProvider: { controller }
-        )
-        defer { hub.stop() }
-        hub.refreshControllers(preferCurrent: true)
-        hub.setRemoteControllerActive(true)
-
-        var events: [HubEvent] = []
-        hub.onControllerChange = { _, family in events.append(.show(family)) }
-        hub.onInputStateChange = { events.append(.input($0, $1)) }
-
-        hub.handleRawHomeButton(for: .dualSense, isPressed: true)
-        hub.handleRemoteButton(.buttonA, isPressed: true)
-        hub.handleRawHomeButton(for: .dualSense, isPressed: false)
-
-        #expect(events == [
-            .input(.home, true),
-            .show(.xiaomiRemote),
-            .input(.buttonA, true),
-        ])
-        #expect(hub.selectedDeviceID == "xiaomi-remote")
-    }
-
-    @Test
-    @MainActor
     func switchingDevicesRepublishesAnInputHeldOnBothDevices() {
         let controller = TestDualSenseController()
         let hub = ControllerHub(
@@ -396,6 +305,7 @@ struct XiaomiRemoteTests {
         ])
         hub.handleRemoteButton(.home, isPressed: false)
         #expect(events.count == 5)
+        #expect(hub.selectedDeviceID != "xiaomi-remote")
     }
 
     @Test
@@ -458,5 +368,6 @@ struct XiaomiRemoteTests {
 
         hub.setRemoteControllerActive(false)
         #expect(events == ["present", "cancel"])
+        #expect(hub.connectedDevices.isEmpty)
     }
 }

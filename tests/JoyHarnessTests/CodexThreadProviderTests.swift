@@ -5,24 +5,13 @@ import Testing
 @Suite("Codex thread provider recovery")
 struct CodexThreadProviderTests {
     @Test
-    func successfulInitializationBecomesHealthy() throws {
-        var recovery = CodexThreadRecoveryStateMachine()
-
-        recovery.start()
-        recovery.beginRequest(id: 1, kind: .initialization, deadline: Date(timeIntervalSince1970: 5))
-        let matched = recovery.receiveResponse(id: 1, succeeded: true)
-
-        #expect(matched == .initialization)
-        #expect(recovery.health == .healthy)
-        #expect(recovery.pendingRequest == nil)
-    }
-
-    @Test
     func listTimeoutClearsPendingStateAndSchedulesRecovery() {
         var recovery = CodexThreadRecoveryStateMachine()
         recovery.start()
         recovery.beginRequest(id: 1, kind: .initialization, deadline: Date(timeIntervalSince1970: 5))
-        _ = recovery.receiveResponse(id: 1, succeeded: true)
+        #expect(recovery.receiveResponse(id: 1, succeeded: true) == .initialization)
+        #expect(recovery.health == .healthy)
+        #expect(recovery.pendingRequest == nil)
         recovery.beginRequest(id: 2, kind: .threadList, deadline: Date(timeIntervalSince1970: 10))
 
         let restartDelay = recovery.handleTimeout(at: Date(timeIntervalSince1970: 11))
@@ -87,22 +76,13 @@ struct CodexThreadProviderTests {
     }
 
     @Test
-    func diagnosticBufferRetainsOnlyTheNewestBytes() {
-        var diagnostics = CodexDiagnosticBuffer(capacity: 8)
-
-        diagnostics.append(Data("12345".utf8))
-        diagnostics.append(Data("67890".utf8))
-
-        #expect(diagnostics.text == "34567890")
-        #expect(diagnostics.byteCount == 8)
-    }
-
-    @Test
     func diagnosticBufferKeepsTheNewestBytesAfterCompactingThePrefix() {
         var diagnostics = CodexDiagnosticBuffer(capacity: 8)
 
         diagnostics.append(Data("12345".utf8))
         diagnostics.append(Data("67890".utf8))
+        #expect(diagnostics.text == "34567890")
+        #expect(diagnostics.byteCount == 8)
         // The buffer is already over capacity, so this append drops the
         // consumed prefix before storing the new bytes.
         diagnostics.append(Data("AB".utf8))

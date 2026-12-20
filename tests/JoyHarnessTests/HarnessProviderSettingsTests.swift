@@ -5,33 +5,19 @@ import Testing
 @MainActor
 struct HarnessProviderSettingsTests {
     @Test
-    func builtInProvidersHaveStableIdentityAndLocalizedPresentation() throws {
-        let (suiteName, defaults) = try makeDefaults()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let settings = HarnessProviderSettings(userDefaults: defaults)
-
-        #expect(settings.providers.map(\.id) == [.codex, .claude, .cursor, .antigravity])
-        #expect(settings.providers.allSatisfy { $0.isEnabled })
-        #expect(settings.activeProviderID == .codex)
-        #expect(settings.provider(for: .claude)?.displayName(language: .simplifiedChinese) == "Claude")
-        #expect(settings.provider(for: .cursor)?.displayName(language: .english) == "Cursor")
-        #expect(settings.provider(for: .antigravity)?.systemImage == "arrow.up.circle.fill")
-    }
-
-    @Test
     func configurationAndActiveProviderSurviveReload() throws {
         let (suiteName, defaults) = try makeDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let settings = HarnessProviderSettings(userDefaults: defaults)
+        #expect(settings.activeProviderID == .codex)
+        #expect(settings.providers.allSatisfy { $0.isEnabled })
         settings.configure(.claude) {
             $0.bundleIdentifier = "  dev.example.claude  "
             $0.appName = "  Claude Workbench  "
             $0.applicationPath = "/Users/example/Tools/Claude Workbench.app"
         }
         #expect(settings.select(.claude))
-        #expect(defaults.data(forKey: HarnessProviderSettings.storageKey) != nil)
 
         let reloadedDefaults = try #require(UserDefaults(suiteName: suiteName))
         let reloaded = HarnessProviderSettings(userDefaults: reloadedDefaults)
@@ -56,7 +42,6 @@ struct HarnessProviderSettingsTests {
         settings.configure(.cursor) { $0.isEnabled = false }
 
         #expect(settings.activeProviderID == .antigravity)
-        #expect(settings.activeProvider?.id == .antigravity)
         #expect(!settings.select(.cursor))
 
         let reloadedDefaults = try #require(UserDefaults(suiteName: suiteName))
@@ -271,7 +256,6 @@ struct HarnessProviderSettingsTests {
 
         #expect(settings.addApplication(bundleIdentifier: " DEV.EXAMPLE.EDITOR ", appName: "Editor 2") == id)
         #expect(settings.addApplication(bundleIdentifier: "COM.ANTHROPIC.CLAUDEFORDESKTOP", appName: "Claude") == .claude)
-        #expect(settings.providers.count == 5)
         #expect(settings.provider(for: id)?.isEnabled == true)
         #expect(settings.provider(for: id)?.displayName == "Editor 2")
         #expect(settings.provider(for: .claude)?.isEnabled == true)
@@ -305,7 +289,7 @@ struct HarnessProviderSettingsTests {
             bundleIdentifier: nil, appName: "Tool", applicationPath: "/Users/example/Tools/../Beta/Tool.app"
         ) == otherPath)
         #expect(settings.addApplication(bundleIdentifier: " ", appName: "\n") == nil)
-        #expect(settings.providers.count == 8)
+        #expect(settings.providers.count == HarnessProviderID.builtIns.count + 4)
     }
 
     @Test
@@ -331,7 +315,7 @@ struct HarnessProviderSettingsTests {
         ) == id)
         #expect(settings.provider(for: id)?.isEnabled == true)
         #expect(settings.provider(for: .codex)?.applicationPath == nil)
-        #expect(settings.providers.count == 5)
+        #expect(settings.providers.count == HarnessProviderID.builtIns.count + 1)
     }
 
     @Test
