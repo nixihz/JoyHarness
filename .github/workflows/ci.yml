@@ -26,7 +26,25 @@ jobs:
         uses: actions/checkout@v6
 
       - name: Install CI tools
+        if: runner.arch == 'ARM64'
         run: brew install go-task shellcheck
+
+      # Homebrew builds the Intel dependencies from source, exhausting the job timeout.
+      - name: Install prebuilt Intel CI tools
+        if: runner.arch == 'X64'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o task.tar.gz https://github.com/go-task/task/releases/download/v3.55.0/task_darwin_amd64.tar.gz
+          curl -fsSL --retry 3 -o shellcheck.tar.gz https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.darwin.x86_64.tar.gz
+          shasum -a 256 -c <<'CHECKSUMS'
+          c52b69cddb55a495197a70926ec39c115fbeda60c018fafa50f14f931bab7088  task.tar.gz
+          5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65  shellcheck.tar.gz
+          CHECKSUMS
+          mkdir ci-tools
+          tar -xzf task.tar.gz -C ci-tools task
+          tar -xzf shellcheck.tar.gz -C ci-tools --strip-components 1 shellcheck-v0.12.0/shellcheck
+          echo "${RUNNER_TEMP}/ci-tools" >> "${GITHUB_PATH}"
 
       - name: Test, lint, and build
         run: task ci
