@@ -29,12 +29,16 @@ tasks:
 
   test:
     desc: Run the Swift, driver, and Python suites
-    deps: [test:swift, test:drivers, test:python]
+    deps: [test:swift, test:scripts]
 
   test:swift:
-    internal: true
+    desc: Run the Swift tests serially
     cmds:
-      - swift test --no-parallel --quiet
+      - swift test --no-parallel --quiet {{.CLI_ARGS}}
+
+  test:scripts:
+    desc: Run driver and Python checks independently of the Swift build
+    deps: [test:drivers, test:python]
 
   test:drivers:
     internal: true
