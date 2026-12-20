@@ -506,7 +506,9 @@ Run this audit separately from the full test suite: native view rendering occupi
 | `task status` | Print `~/.agent-deck/status.json` |
 | `task send -- waiting` | Send one haptic state manually |
 | `task demo` | Play every haptic state in sequence |
-| `task test` | Run Swift and Python tests |
+| `task test` | Run Swift, driver, and Python tests in parallel |
+| `task test:swift` | Run XCTest and Swift Testing serially |
+| `task test:scripts` | Run driver and Python tests independently of the Swift build |
 | `task macos:prepare` | Check macOS tools and project files without building |
 | `task macos:check` | Run macOS static checks without building or launching |
 | `task macos:test` | Run the repository test suites on macOS |
